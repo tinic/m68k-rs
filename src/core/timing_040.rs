@@ -71,6 +71,26 @@ impl CpuCore {
     /// costs so the exception timing calibration is unchanged by the
     /// pipeline model.
     pub(crate) fn cycles_040(&mut self, raw: i32) -> i32 {
+        let op = self.ir as u16;
+        // A general floating-point instruction with a time in the manual's
+        // tables (10.7.2 and 10.7.3), which the FPU dispatcher recorded.
+        if op & 0xFFC0 == 0xF200
+            && self.instruction_exception_vector.is_none()
+            && let Some((transfer, operation)) = self.oep060.fpu_table_cycles.take()
+        {
+            return self.fpu_issue(transfer, operation);
+        }
+        let cycles = self.cycles_040_integer(raw);
+        // FBcc, FScc, FDBcc and FTRAPcc need the condition codes of the
+        // operation the FPU is executing; everything else runs meanwhile.
+        if op & 0xFE00 == 0xF200 {
+            return cycles + std::mem::take(&mut self.oep060.fpu_busy);
+        }
+        self.oep060.fpu_busy = (self.oep060.fpu_busy - cycles).max(0);
+        cycles
+    }
+
+    fn cycles_040_integer(&mut self, raw: i32) -> i32 {
         if self.instruction_exception_vector.is_some() {
             return self.scale_cycles_for_cpu_type(raw);
         }

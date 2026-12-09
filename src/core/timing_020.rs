@@ -789,6 +789,13 @@ impl CpuCore {
         }
 
         let op = self.ir as u16;
+        // A general floating-point instruction: the overall execution time
+        // of the coprocessor's tables, which the FPU dispatcher recorded.
+        if op & 0xFFC0 == 0xF200
+            && let Some((overall, _)) = self.oep060.fpu_table_cycles.take()
+        {
+            return overall;
+        }
         let cycles = match op >> 12 {
             0x0 => group_0(self, op, fetch_cached),
             0x1 => Some(move_cycles(op, Size::Byte, fetch_cached)),

@@ -676,6 +676,26 @@ impl CpuCore {
         cycles
     }
 
+    /// Clocks an FPU instruction holds the integer pipeline, and the state
+    /// of the FPU after it.  A one-clock operation (a move, compare or
+    /// test, or a move to memory) needs the result of the operation before
+    /// it and then takes its own time.  A longer one hands its operand
+    /// over while the FPU finishes the operation before it, and the
+    /// instructions after it run while the FPU executes: on a 68060 at
+    /// 50 MHz, `fsmul.s (a0),fp0` in a `subq`/`bne` loop takes 3 clocks for
+    /// each iteration and `fsmul.s d1,fp0` 4, where the sum of the table's
+    /// figures is 4 and 6; `fsmul.s d1,fp0` with `fmove.s fp0,d2` behind
+    /// it takes the 9 of the table.
+    pub(crate) fn fpu_issue(&mut self, transfer: i32, operation: i32) -> i32 {
+        let busy = std::mem::take(&mut self.oep060.fpu_busy);
+        if operation >= 3 {
+            self.oep060.fpu_busy = operation - 1;
+            transfer.max(busy + 1)
+        } else {
+            busy + transfer
+        }
+    }
+
     fn cycles_060_issue(&mut self, raw: i32, fetch_cached: bool) -> i32 {
         let info = info_060(self.ir as u16);
         let flowed = self.change_of_flow;
@@ -718,22 +738,7 @@ impl CpuCore {
             return fallback_cycles(raw).max(CYC_060_FLOW_MIN);
         }
         let mut cycles = if let Some((transfer, operation)) = fpu_table {
-            // A one-clock operation (a move, compare or test) needs the
-            // result of the operation before it and then takes the table's
-            // time.  A longer one hands its operand over while the FPU
-            // finishes the operation before it, and the instructions after
-            // it run while the FPU executes: on a 68060 at 50 MHz,
-            // `fsmul.s (a0),fp0` in a `subq`/`bne` loop takes 3 clocks for
-            // each iteration and `fsmul.s d1,fp0` 4, where the sum of the
-            // table's figures is 4 and 6; `fsmul.s d1,fp0` with
-            // `fmove.s fp0,d2` behind it takes the 9 of the table.
-            let busy = std::mem::take(&mut self.oep060.fpu_busy);
-            if operation >= 3 {
-                self.oep060.fpu_busy = operation - 1;
-                transfer.max(busy + 1)
-            } else {
-                busy + transfer
-            }
+            self.fpu_issue(transfer, operation)
         } else if info.has(F_VARIABLE) || info.has(F_UNCLASSIFIED) {
             fallback_cycles(raw)
         } else {

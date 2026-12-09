@@ -338,9 +338,20 @@ impl CpuCore {
 
         let w2 = self.read_16(bus, self.pc);
         let subop = (w2 >> 13) & 0x7;
-        if self.is_060() {
-            self.oep060.fpu_table_cycles = crate::core::timing_060::fpu_cycles_060(opcode, w2);
-        }
+        // The times of the manuals' tables need the extension word: leave
+        // them for the model's cycle function (the transfer of the operand
+        // and the operation; for a coprocessor the overall time).
+        self.oep060.fpu_table_cycles = match self.cpu_type {
+            CpuType::M68060 => crate::core::timing_060::fpu_cycles_060(opcode, w2),
+            CpuType::M68040 => crate::core::timing_fpu::fpu_cycles_040(opcode, w2),
+            CpuType::M68020 | CpuType::M68EC020 => {
+                crate::core::timing_fpu::fpu_cycles_6888x(false, opcode, w2).map(|t| (t, 1))
+            }
+            CpuType::M68030 | CpuType::M68EC030 => {
+                crate::core::timing_fpu::fpu_cycles_6888x(true, opcode, w2).map(|t| (t, 1))
+            }
+            _ => None,
+        };
 
         // An effective address the 68060 does not implement takes vector
         // 60 with a format $0 frame whose PC is the instruction's; FPIAR
