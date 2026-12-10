@@ -37,7 +37,9 @@
 //! stage and store buffer are not modelled (writes bill at bus rate).
 
 use super::cpu::CpuCore;
-use super::timing_060::{F_BRANCH, F_DBCC, F_EA_INDEXED, F_UNCLASSIFIED, F_VARIABLE, info_060};
+use super::timing_040_classes::{
+    F_BRANCH, F_DBCC, F_EA_INDEXED, F_UNCLASSIFIED, F_VARIABLE, info_040,
+};
 
 /// Taken Bcc/BRA/BSR: static pipeline refill, no prediction hardware.
 pub const CYC_040_BRANCH_TAKEN: i32 = 3;
@@ -94,7 +96,7 @@ impl CpuCore {
         if self.instruction_exception_vector.is_some() {
             return self.scale_cycles_for_cpu_type(raw);
         }
-        let info = info_060(self.ir as u16);
+        let info = info_040(self.ir as u16);
         let flowed = self.change_of_flow;
 
         if info.has(F_BRANCH) {

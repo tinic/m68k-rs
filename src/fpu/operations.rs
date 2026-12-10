@@ -341,8 +341,8 @@ impl CpuCore {
         // The times of the manuals' tables need the extension word: leave
         // them for the model's cycle function (the transfer of the operand
         // and the operation; for a coprocessor the overall time).
+        self.oep060.words.operand = w2;
         self.oep060.fpu_table_cycles = match self.cpu_type {
-            CpuType::M68060 => crate::core::timing_060::fpu_cycles_060(opcode, w2),
             CpuType::M68040 => crate::core::timing_fpu::fpu_cycles_040(opcode, w2),
             CpuType::M68020 | CpuType::M68EC020 => {
                 crate::core::timing_fpu::fpu_cycles_6888x(false, opcode, w2).map(|t| (t, 1))

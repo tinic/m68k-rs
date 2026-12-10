@@ -154,6 +154,7 @@ impl CpuCore {
         while self.cycles_remaining > 0 {
             // Flow/timing belongs to the instruction about to execute.
             self.change_of_flow = false;
+            self.oep060.words = Default::default();
             self.instruction_exception_vector = None;
             bus.begin_instruction_fetches();
             // Save previous PC
@@ -864,6 +865,7 @@ impl CpuCore {
             // new trace/timing decision; its own SR writes and branches may set
             // the latch again before the existing old-SR check below.
             self.change_of_flow = false;
+            self.oep060.words = Default::default();
             if known_complex {
                 self.prepare_rollback_snapshot_full();
             } else {
@@ -1028,6 +1030,7 @@ impl CpuCore {
         // A trace-disabled batch or fault may leave the previous flow latch set.
         // Reset it only when a new instruction starts, before its own effects.
         self.change_of_flow = false;
+        self.oep060.words = Default::default();
         self.instruction_exception_vector = None;
         bus.begin_instruction_fetches();
         self.ppc = self.pc;
@@ -1191,6 +1194,7 @@ impl CpuCore {
         // A trace-disabled batch or fault may leave the previous flow latch set.
         // Reset it only when a new instruction starts, before its own effects.
         self.change_of_flow = false;
+        self.oep060.words = Default::default();
         self.instruction_exception_vector = None;
         bus.begin_instruction_fetches();
         self.ppc = self.pc;
