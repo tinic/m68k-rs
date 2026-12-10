@@ -1,5 +1,5 @@
 //! Floating-point instruction times for the MC68881/MC68882 coprocessors
-//! (with a 68020 or 68030) and for the 68040, from Motorola's manuals.
+//! (with a 68020 or 68030), from Motorola's manuals.
 //!
 //! The opcode word alone does not name the operation or the operand format,
 //! so the FPU dispatcher calls these with the first extension word and
@@ -183,103 +183,6 @@ pub fn fpu_cycles_6888x(mc68882: bool, opcode: u16, w2: u16) -> Option<i32> {
     }
 }
 
-/// Clocks of a floating-point instruction on the 68040: the time in the
-/// integer unit, which transfers the operand (M68040UM 10.7.2, "Integer
-/// Unit Support Timings", the execute column), and the time in the
-/// floating-point unit until the result is there (10.7.3, the sum of the
-/// conversion, execution and normalization stages for normalized
-/// operands).
-///
-/// An operand in a data register is one clock more in the integer unit
-/// than one behind an address register.  In the floating-point unit an
-/// add or subtract takes 7 clocks, a multiply 9, a divide 42, a square
-/// root 107 and a compare 6; a move into a register 3 (2 from another
-/// register, 4 for an extended operand), and an integer operand about 8.
-/// A move to memory is all integer unit time: 3 clocks for a single or
-/// double, 4 for an extended, 11 for an integer.
-///
-/// `None` for the instructions the 68040 leaves to its software package,
-/// for packed decimal, FMOVEM and the control registers.
-pub fn fpu_cycles_040(opcode: u16, w2: u16) -> Option<(i32, i32)> {
-    let (mode, reg) = ((opcode >> 3) & 7, opcode & 7);
-    // 10.7.2, execute column; "1L" is one clock that the stage holds.
-    let source_time = |fmt: u16| -> Option<i32> {
-        let extended = i32::from(fmt == FMT_EXTENDED);
-        Some(
-            extended
-                + match (mode, reg) {
-                    (0, _) => 3,
-                    (2..=5, _) => 2,
-                    (6, _) => 5,
-                    (7, 0 | 1) => 3,
-                    (7, 2) => 4,
-                    (7, 3) => 6,
-                    (7, 4) => 3,
-                    _ => return None,
-                },
-        )
-    };
-    let opmode = w2 & 0x7F;
-    // 10.7.3 for normalized operands; the rounding variants of the 68040
-    // (FSADD, FDADD, ...) take the time of the plain operation.
-    let unit_time = |fmt: Option<u16>| -> Option<i32> {
-        let extended = i32::from(fmt == Some(FMT_EXTENDED));
-        let integer = fmt.is_some_and(is_integer_format);
-        Some(
-            match opmode {
-                0x00 | 0x40 | 0x44 | 0x18 | 0x58 | 0x5C | 0x1A | 0x5A | 0x5E => match fmt {
-                    None => 2,
-                    Some(_) if integer => 8,
-                    Some(_) => 3 + extended,
-                },
-                0x22 | 0x62 | 0x66 | 0x28 | 0x68 | 0x6C => 7 + extended,
-                0x23 | 0x63 | 0x67 => 9 + extended,
-                0x20 | 0x60 | 0x64 => 42 + extended,
-                0x04 | 0x41 | 0x45 => 107 + extended,
-                0x38 => 6 + extended,
-                0x3A => 3 + extended,
-                _ => return None,
-            } + if integer
-                && !matches!(
-                    opmode,
-                    0x00 | 0x40 | 0x44 | 0x18 | 0x58 | 0x5C | 0x1A | 0x5A | 0x5E
-                ) {
-                6
-            } else {
-                0
-            },
-        )
-    };
-    match operand(opcode, w2)? {
-        Operand::FpReg => Some((3, unit_time(None)?)),
-        Operand::Source(3) | Operand::Dest(3 | 7) | Operand::ConstRom => None,
-        Operand::Source(fmt) => Some((source_time(fmt)?, unit_time(Some(fmt))?)),
-        Operand::Dest(fmt) => {
-            let time = match (mode, reg) {
-                (0, _) if is_integer_format(fmt) => 12,
-                (0, _) => 4,
-                (2..=5, _) | (7, 0 | 1) => {
-                    if is_integer_format(fmt) {
-                        11
-                    } else {
-                        3 + i32::from(fmt == FMT_EXTENDED)
-                    }
-                }
-                (6, _) => {
-                    if is_integer_format(fmt) {
-                        11
-                    } else {
-                        5 + i32::from(fmt == FMT_EXTENDED)
-                    }
-                }
-                _ => return None,
-            };
-            // The move waits for the value and delivers it: one stage.
-            Some((time, 1))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,19 +217,5 @@ mod tests {
         assert_eq!(t(0xF210, 0x6400), Some(38 + 2)); // fmove.s fp0,(a0)
         assert_eq!(t(0xF210, 0x7400), Some(44 + 2)); // fmove.d fp0,(a0)
         assert_eq!(t(0xF200, 0x5C00), Some(32)); // fmovecr
-    }
-
-    #[test]
-    fn mc68040_tables_10_7() {
-        // (integer unit, floating-point unit)
-        assert_eq!(fpu_cycles_040(0xF210, 0x4422), Some((2, 7))); // fadd.s (a0),fp0
-        assert_eq!(fpu_cycles_040(0xF201, 0x4422), Some((3, 7))); // fadd.s d1,fp0
-        assert_eq!(fpu_cycles_040(0xF210, 0x4423), Some((2, 9))); // fmul.s (a0),fp0
-        assert_eq!(fpu_cycles_040(0xF210, 0x4823), Some((3, 10))); // fmul.x (a0),fp0
-        assert_eq!(fpu_cycles_040(0xF200, 0x0420), Some((3, 42))); // fdiv fp1,fp0
-        assert_eq!(fpu_cycles_040(0xF210, 0x4400), Some((2, 3))); // fmove.s (a0),fp0
-        assert_eq!(fpu_cycles_040(0xF210, 0x6400), Some((3, 1))); // fmove.s fp0,(a0)
-        assert_eq!(fpu_cycles_040(0xF202, 0x6400), Some((4, 1))); // fmove.s fp0,d2
-        assert_eq!(fpu_cycles_040(0xF200, 0x040E), None); // fsin: software
     }
 }

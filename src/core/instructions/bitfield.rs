@@ -69,6 +69,8 @@ impl CpuCore {
                 // bills a five-byte field one operand cycle above a field
                 // within four bytes.
                 self.bitfield_mem_wide_span = bytes_len == 5;
+                self.oep060.words.crosses_long =
+                    (start_addr & 3) * 8 + bit_in_byte + spec.width > 32;
 
                 match op {
                     0x8 => {

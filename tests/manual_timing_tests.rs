@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 const CODE: u32 = 0x0800;
 /// Every exception vector points here.
 const HANDLER: u32 = 0xDEAC;
+/// A one-clock instruction.
+const TRAPF: u32 = 0x0900;
 
 /// 64 KB that repeat through the address space, so every address is valid.
 struct Memory(Vec<u8>);
@@ -51,7 +53,14 @@ impl AddressBus for Memory {
 fn clocks(cpu_type: CpuType, asm: &str, code: &[u8]) -> Result<i32, String> {
     // The filler is an address, a non-zero divisor and a normalized
     // extended-precision number at the same time.
-    let mut bus = Memory(vec![0xC0; 0x10000]);
+    // An instruction that checks its operand gets one that passes.
+    let filler = match asm.split(['.', ' ']).next() {
+        Some("chk" | "chk2" | "cmp2") => 0x40,
+        Some("move") if asm.ends_with(",sr") => 0x20,
+        Some("frestore") => 0,
+        _ => 0xC0,
+    };
+    let mut bus = Memory(vec![filler; 0x10000]);
     let mut cpu = CpuCore::new();
     cpu.set_cpu_type(cpu_type);
     cpu.reset(&mut bus);
@@ -61,9 +70,7 @@ fn clocks(cpu_type: CpuType, asm: &str, code: &[u8]) -> Result<i32, String> {
     for (i, b) in code.iter().enumerate() {
         bus.write_byte(CODE + i as u32, *b);
     }
-    if asm.starts_with("chk") {
-        bus.write_word(0x4000, 0x7FFF);
-    }
+    bus.write_word(TRAPF, 0x51FC);
     cpu.set_sr(0x2700);
     cpu.pc = CODE;
     cpu.dar = [
@@ -84,13 +91,24 @@ fn clocks(cpu_type: CpuType, asm: &str, code: &[u8]) -> Result<i32, String> {
         0x6300,
         0x7000,
     ];
-    match cpu.step_with_hle_handler(&mut bus, &mut NoOpHleHandler) {
-        StepResult::Ok { .. } if cpu.pc == HANDLER => Err("exception".into()),
-        // The tables count until the result is stored; the core lets the
-        // next instruction start while the FPU still works.
-        StepResult::Ok { cycles } => Ok(cycles + cpu.oep060.fpu_busy),
-        other => Err(format!("{other:?}")),
+    if asm.starts_with("chk2") {
+        cpu.dar[4] = 0x4040_4040;
     }
+    // The 68040's stages overlap: run the instruction between others that
+    // take one clock in each stage, and count what it adds to them.
+    let around = if cpu_type == CpuType::M68040 { 4 } else { 0 };
+    let mut total = -2 * around;
+    for i in 0..2 * around + 1 {
+        cpu.pc = if i == around { CODE } else { TRAPF };
+        match cpu.step_with_hle_handler(&mut bus, &mut NoOpHleHandler) {
+            StepResult::Ok { .. } if cpu.pc == HANDLER => return Err("exception".into()),
+            StepResult::Ok { cycles } => total += cycles,
+            other => return Err(format!("{other:?}")),
+        }
+    }
+    // The 68060's tables count until the result is stored; the core lets
+    // the next instruction start while the FPU still works.
+    Ok(total + cpu.oep060.fpu_busy)
 }
 
 fn check(cpu_type: CpuType, table: &str) {
@@ -134,4 +152,9 @@ fn check(cpu_type: CpuType, table: &str) {
 #[test]
 fn mc68060_section_10() {
     check(CpuType::M68060, include_str!("fixtures/timing/m68060.tsv"));
+}
+
+#[test]
+fn mc68040_section_10() {
+    check(CpuType::M68040, include_str!("fixtures/timing/m68040.tsv"));
 }

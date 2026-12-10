@@ -177,6 +177,8 @@ pub struct InsnWords {
     /// control register of a MOVEC, whether a branch goes backward (1), the registers of a long multiply or
     /// divide, the operation of an FPU instruction.
     pub operand: u16,
+    /// A bit field in memory spans a long-word boundary.
+    pub crosses_long: bool,
 }
 
 impl InsnWords {
@@ -262,6 +264,9 @@ pub struct Oep060Timing {
     clock: u32,
     #[cfg_attr(feature = "serde", serde(default))]
     registers: [RegisterUse060; 16],
+    /// Pipeline of the 68040.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub pipeline_040: super::timing_040::Pipeline040,
     /// The previous instruction was a branch that took no clock.
     #[cfg_attr(feature = "serde", serde(default))]
     folded: bool,

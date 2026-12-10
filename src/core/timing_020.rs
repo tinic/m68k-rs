@@ -1035,8 +1035,8 @@ mod tests {
         // tables (real-hardware calibration: Copperline accelprobe).
         cpu.set_cpu_type(CpuType::M68030);
         assert_eq!(cpu.finalize_cycles(4, true, 0), 2);
-        // The 040 runs its own single-issue pipeline model.
+        // The 040 runs its own pipeline model.
         cpu.set_cpu_type(CpuType::M68040);
-        assert_eq!(cpu.finalize_cycles(4, true, 0), 1);
+        assert_eq!(cpu.finalize_cycles(4, true, 0), 8);
     }
 }

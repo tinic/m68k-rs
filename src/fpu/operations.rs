@@ -343,7 +343,6 @@ impl CpuCore {
         // and the operation; for a coprocessor the overall time).
         self.oep060.words.operand = w2;
         self.oep060.fpu_table_cycles = match self.cpu_type {
-            CpuType::M68040 => crate::core::timing_fpu::fpu_cycles_040(opcode, w2),
             CpuType::M68020 | CpuType::M68EC020 => {
                 crate::core::timing_fpu::fpu_cycles_6888x(false, opcode, w2).map(|t| (t, 1))
             }
