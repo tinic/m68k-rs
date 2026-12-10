@@ -158,3 +158,8 @@ fn mc68060_section_10() {
 fn mc68040_section_10() {
     check(CpuType::M68040, include_str!("fixtures/timing/m68040.tsv"));
 }
+
+#[test]
+fn mc68000_section_8() {
+    check(CpuType::M68000, include_str!("fixtures/timing/m68000.tsv"));
+}
