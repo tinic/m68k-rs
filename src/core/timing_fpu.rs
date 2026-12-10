@@ -89,28 +89,10 @@ fn coprocessor_register_time(opmode: u16) -> Option<(i32, i32)> {
     })
 }
 
-/// MC68881/MC68882 User's Manual Table 8-1, cache case: the time the main
-/// processor needs to calculate the address of a coprocessor operand.
-fn coprocessor_ea_time(opcode: u16) -> Option<i32> {
-    Some(match ((opcode >> 3) & 7, opcode & 7) {
-        (0 | 1, _) => 0,
-        (2, _) => 2,
-        (3 | 4, _) => 6,
-        (5, _) => 2,
-        (6, _) => 4,
-        (7, 0) => 2,
-        (7, 1) => 4,
-        (7, 2) => 2,
-        (7, 3) => 4,
-        (7, 4) => 0,
-        _ => return None,
-    })
-}
-
 /// Overall execution time in clocks of a floating-point instruction on an
 /// MC68881 (`mc68882` false) or MC68882 with a 68020 or 68030: Tables 8-2
-/// and 8-3 of the coprocessors' manual, with the address calculation of
-/// Table 8-1.
+/// and 8-3 of the coprocessors' manual.  The address calculation of Table
+/// 8-1 is the caller's.
 ///
 /// The tables have one row for each operation and one column for each
 /// operand format.  The columns for a memory operand are the register
@@ -154,12 +136,7 @@ pub fn fpu_cycles_6888x(mc68882: bool, opcode: u16, w2: u16) -> Option<i32> {
                 (true, FMT_EXTENDED) => 25,
                 _ => return None,
             } + if !mc68882 && dyadic { 2 } else { 0 };
-            let ea = if data_register {
-                -5
-            } else {
-                coprocessor_ea_time(opcode)?
-            };
-            Some(base + add + ea)
+            Some(base + add - if data_register { 5 } else { 0 })
         }
         Operand::Dest(fmt) => {
             let base = match (mc68882, fmt) {
@@ -173,14 +150,40 @@ pub fn fpu_cycles_6888x(mc68882: bool, opcode: u16, w2: u16) -> Option<i32> {
                 (true, FMT_EXTENDED) => 50,
                 _ => return None,
             };
-            let ea = if data_register {
-                -2
-            } else {
-                coprocessor_ea_time(opcode)?
-            };
-            Some(base + ea)
+            Some(base - if data_register { 2 } else { 0 })
         }
     }
+}
+
+/// Table 8-6: FMOVE and FMOVEM of the control registers, and FMOVEM of the
+/// data registers, without the address calculation: cache case and worst
+/// case.  An MC68882 takes two clocks more.  `registers` is how many data
+/// registers an FMOVEM moves.
+pub fn fpu_transfer_cycles_6888x(
+    mc68882: bool,
+    opcode: u16,
+    w2: u16,
+    registers: u8,
+) -> Option<(i32, i32)> {
+    let mode = (opcode >> 3) & 7;
+    let immediate = opcode & 0x3F == 0x3C;
+    let control = ((w2 >> 10) & 7).count_ones() as i32;
+    // A dynamic list is in a data register and takes 14 clocks more.
+    let dynamic = if w2 & 0x0800 != 0 { 14 } else { 0 };
+    let data = i32::from(registers);
+    let (cache, worst) = match w2 >> 13 {
+        4 if control > 1 && immediate => (25 + 6 * control, 29 + 6 * control),
+        4 | 5 if control > 1 => (27 + 6 * control, 30 + 6 * control),
+        4 if mode <= 1 => (28, 31),
+        4 if immediate => (30, 31),
+        5 if mode <= 1 => (31, 34),
+        4 | 5 => (33, 36),
+        6 => (35 + dynamic + 31 * data, 38 + dynamic + 31 * data),
+        7 => (37 + dynamic + 25 * data, 40 + dynamic + 25 * data),
+        _ => return None,
+    };
+    let extra = if mc68882 { 2 } else { 0 };
+    Some((cache + extra, worst + extra))
 }
 
 #[cfg(test)]
@@ -193,13 +196,13 @@ mod tests {
     fn mc68881_table_8_2() {
         let t = |op, w2| fpu_cycles_6888x(false, op, w2);
         assert_eq!(t(0xF200, 0x0400), Some(33)); // fmove fp1,fp0
-        assert_eq!(t(0xF210, 0x4400), Some(52 + 2)); // fmove.s (a0),fp0
+        assert_eq!(t(0xF210, 0x4400), Some(52)); // fmove.s (a0),fp0
         assert_eq!(t(0xF201, 0x4400), Some(52 - 5)); // fmove.s d1,fp0
-        assert_eq!(t(0xF210, 0x4423), Some(92 + 2)); // fmul.s (a0),fp0
-        assert_eq!(t(0xF210, 0x5423), Some(98 + 2)); // fmul.d (a0),fp0
+        assert_eq!(t(0xF210, 0x4423), Some(92)); // fmul.s (a0),fp0
+        assert_eq!(t(0xF210, 0x5423), Some(98)); // fmul.d (a0),fp0
         assert_eq!(t(0xF200, 0x0423), Some(71)); // fmul fp1,fp0
-        assert_eq!(t(0xF210, 0x4020), Some(132 + 2)); // fdiv.l (a0),fp0
-        assert_eq!(t(0xF210, 0x6400), Some(80 + 2)); // fmove.s fp0,(a0)
+        assert_eq!(t(0xF210, 0x4020), Some(132)); // fdiv.l (a0),fp0
+        assert_eq!(t(0xF210, 0x6400), Some(80)); // fmove.s fp0,(a0)
         assert_eq!(t(0xF202, 0x6400), Some(80 - 2)); // fmove.s fp0,d2
         assert_eq!(t(0xF200, 0x040E), Some(391)); // fsin fp1,fp0
         assert_eq!(t(0xF210, 0x4C00), None); // packed
@@ -209,13 +212,13 @@ mod tests {
     fn mc68882_table_8_3() {
         let t = |op, w2| fpu_cycles_6888x(true, op, w2);
         assert_eq!(t(0xF200, 0x0400), Some(21)); // fmove fp1,fp0
-        assert_eq!(t(0xF210, 0x4400), Some(34 + 2)); // fmove.s (a0),fp0
-        assert_eq!(t(0xF210, 0x4000), Some(48 + 2)); // fmove.l (a0),fp0
-        assert_eq!(t(0xF210, 0x4423), Some(89 + 2)); // fmul.s (a0),fp0
-        assert_eq!(t(0xF210, 0x4022), Some(94 + 2)); // fadd.l (a0),fp0
-        assert_eq!(t(0xF210, 0x4004), Some(140 + 2)); // fsqrt.l (a0),fp0
-        assert_eq!(t(0xF210, 0x6400), Some(38 + 2)); // fmove.s fp0,(a0)
-        assert_eq!(t(0xF210, 0x7400), Some(44 + 2)); // fmove.d fp0,(a0)
+        assert_eq!(t(0xF210, 0x4400), Some(34)); // fmove.s (a0),fp0
+        assert_eq!(t(0xF210, 0x4000), Some(48)); // fmove.l (a0),fp0
+        assert_eq!(t(0xF210, 0x4423), Some(89)); // fmul.s (a0),fp0
+        assert_eq!(t(0xF210, 0x4022), Some(94)); // fadd.l (a0),fp0
+        assert_eq!(t(0xF210, 0x4004), Some(140)); // fsqrt.l (a0),fp0
+        assert_eq!(t(0xF210, 0x6400), Some(38)); // fmove.s fp0,(a0)
+        assert_eq!(t(0xF210, 0x7400), Some(44)); // fmove.d fp0,(a0)
         assert_eq!(t(0xF200, 0x5C00), Some(32)); // fmovecr
     }
 }
