@@ -177,6 +177,8 @@ pub struct InsnWords {
     /// control register of a MOVEC, whether a branch goes backward (1), the registers of a long multiply or
     /// divide, the operation of an FPU instruction.
     pub operand: u16,
+    /// 68030: the tail of the instruction before this one.
+    pub tail: i32,
     /// A bit field in memory spans a long-word boundary.
     pub crosses_long: bool,
 }
@@ -247,15 +249,15 @@ pub struct Oep060Timing {
     pub branch_cache: BranchCache060,
     /// The previous instruction, when it left its sOEP slot open.
     pub pending_head: Option<PendingHead060>,
-    /// Table cost of the executing FPU instruction on the other CPUs, set
-    /// by the FPU dispatcher (see `timing_fpu`).
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub fpu_table_cycles: Option<(i32, i32)>,
     /// Clocks the FPU still needs for the operation it is executing. The
     /// instructions that follow run meanwhile; the next floating-point
     /// instruction waits for it.
     #[cfg_attr(feature = "serde", serde(default))]
     pub fpu_busy: i32,
+    /// 68030: the tail of the previous instruction, which the head of the
+    /// next one overlaps (MC68030UM 11.3.2).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub overlap_tail: i32,
     /// Extension words of the executing instruction.
     #[cfg_attr(feature = "serde", serde(default))]
     pub words: InsnWords,
@@ -270,6 +272,17 @@ pub struct Oep060Timing {
     /// The previous instruction was a branch that took no clock.
     #[cfg_attr(feature = "serde", serde(default))]
     folded: bool,
+}
+
+impl Oep060Timing {
+    /// Forget the words of the last instruction.
+    #[inline]
+    pub(crate) fn begin_instruction(&mut self) {
+        self.words = InsnWords {
+            tail: std::mem::take(&mut self.overlap_tail),
+            ..InsnWords::default()
+        };
+    }
 }
 
 /// Table 10-25: clocks for a general floating-point instruction, from the
@@ -942,6 +955,7 @@ impl CpuCore {
     #[inline]
     pub(crate) fn break_060_pipeline(&mut self) {
         self.oep060.pending_head = None;
+        self.oep060.overlap_tail = 0;
     }
 
     /// Tables 10-17 and 10-18: the columns are the prediction of the branch
