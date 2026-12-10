@@ -733,6 +733,22 @@ fn resources(op: u16, words: &InsnWords) -> Resources {
     r
 }
 
+/// An instruction the 68060 leaves to its software package, when the host
+/// lets the core execute it: the exception and the return (tables 10-26 and
+/// 10-19). The time of the package itself is not in the manual, so this is
+/// a lower bound.
+pub const CYC_060_SOFTWARE: i32 = 19 + 17;
+
+/// The integer instructions the 68060 does not implement: MOVEP, CMP2,
+/// CHK2, CAS2, and the multiply and divide with a 64-bit operand.
+fn software_060(op: u16, words: &InsnWords) -> bool {
+    match op >> 12 {
+        0x0 => info_060(op).has(F_UNLISTED),
+        0x4 => op & 0x0F80 == 0x0C00 && words.operand & 0x0400 != 0,
+        _ => false,
+    }
+}
+
 impl CpuCore {
     /// 68060 cycle cost for the instruction that just retired normally
     /// (exception entries keep the handlers' own costs). `raw` is the
@@ -780,12 +796,16 @@ impl CpuCore {
             self.oep060.folded = cost == 0;
             return if after_folded { cost.max(1) } else { cost };
         }
+        if software_060(op, &words) {
+            self.oep060.pending_head = None;
+            return CYC_060_SOFTWARE.max(raw / 4);
+        }
         let mut class = info.class();
         let mut cycles = info.cycles() + words.ea_clocks();
         if info.has(F_FPU) {
             let Some((mut transfer, operation)) = fpu_cycles_060(op, words.operand) else {
                 self.oep060.pending_head = None;
-                return (raw / 4).max(1);
+                return CYC_060_SOFTWARE.max(raw / 4);
             };
             transfer += words.ea_clocks();
             // FINT and FINTRZ: 3 clocks with an index, 5 with the full format.

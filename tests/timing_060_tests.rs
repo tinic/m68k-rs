@@ -506,6 +506,19 @@ fn a_changed_register_stalls_an_address() {
 }
 
 #[test]
+fn an_instruction_for_the_software_package_costs_the_exception_and_return() {
+    // mulu.l d1,d2:d0 on a host that has the core execute it: 19 + 17.
+    let (mut cpu, mut bus) = setup(CpuType::M68060);
+    cpu.emulate_unimplemented_060 = true;
+    for (i, w) in [0x4C01, 0x0402, 0x4C01, 0x0000].into_iter().enumerate() {
+        bus.write_word_at(0x0200 + 2 * i as u32, w);
+    }
+    assert_eq!(step_cycles(&mut cpu, &mut bus), 36);
+    // mulu.l d1,d0 is in the hardware.
+    assert_eq!(step_cycles(&mut cpu, &mut bus), 2);
+}
+
+#[test]
 fn table_10_17_by_prediction() {
     let mut clocks = Vec::new();
     // bne.s forward / backward from 0x0300, taken or not, first without an
