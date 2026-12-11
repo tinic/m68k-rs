@@ -561,8 +561,9 @@ fn table_10_17_by_prediction() {
             clocks.push(step_cycles(&mut cpu, &mut bus));
         }
     }
-    // A branch that falls through gets no entry.
-    assert_eq!(clocks, [7, 0, 1, 1, 3, 0, 7, 7]);
+    // A forward branch that falls through needs no entry, a backward one
+    // is predicted the second time.
+    assert_eq!(clocks, [7, 0, 1, 1, 3, 0, 7, 1]);
 }
 
 #[test]

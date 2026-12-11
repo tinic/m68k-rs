@@ -87,23 +87,25 @@ impl Info060 {
 }
 
 /// The 68060's 256-entry branch cache, modeled as a direct-mapped table of
-/// branch PCs with 2-bit saturating taken counters. Entries record the
-/// privilege mode at allocation so CACR.CUBC can clear only user entries.
-/// The cache changes cycle counts and cycle counts change chipset
-/// interleaving, so it is serialized with the rest of the CPU.
+/// branch PCs which predicts the direction of the last time. Measured on a
+/// 68060: a loop that is left and entered again mispredicts twice, at its
+/// end and at the first branch back, and a backward branch which is never
+/// taken does so once. Entries record the privilege mode at allocation so
+/// CACR.CUBC can clear only user entries. The cache changes cycle counts
+/// and cycle counts change chipset interleaving, so it is serialized with
+/// the rest of the CPU.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BranchCache060 {
     /// Full branch PC per slot (the tag).
     tags: Vec<u32>,
-    /// Bit 2 = valid, bit 3 = allocated in user mode, bits 1:0 = 2-bit
-    /// saturating taken counter (predict taken when >= 2).
+    /// Valid, allocated in user mode, taken the last time.
     state: Vec<u8>,
 }
 
 const BC_VALID: u8 = 1 << 2;
 const BC_USER: u8 = 1 << 3;
-const BC_COUNTER: u8 = 0x03;
+const BC_TAKEN: u8 = 1;
 
 impl Default for BranchCache060 {
     fn default() -> Self {
@@ -139,36 +141,22 @@ impl BranchCache060 {
     fn predict(&self, pc: u32) -> Option<bool> {
         let i = Self::slot(pc);
         if self.state[i] & BC_VALID != 0 && self.tags[i] == pc {
-            // A branch that fell through once after it was taken has no
-            // prediction: measured on a 68060, the next round of a loop
-            // costs about what table 10-17 has without one.
-            match self.state[i] & BC_COUNTER {
-                3 => Some(true),
-                2 => None,
-                _ => Some(false),
-            }
+            Some(self.state[i] & BC_TAKEN != 0)
         } else {
             None
         }
     }
 
-    /// Record an executed branch: allocate on a taken miss (strongly taken:
-    /// a loop of two rounds mispredicts once on a 68060, not twice),
-    /// step the counter on a hit. Not-taken misses do not allocate.
-    fn update(&mut self, pc: u32, taken: bool, user: bool) {
+    /// Record an executed branch. A miss that falls through allocates only
+    /// when its direction predicted it as taken.
+    fn update(&mut self, pc: u32, taken: bool, mispredicted: bool, user: bool) {
         let i = Self::slot(pc);
         let hit = self.state[i] & BC_VALID != 0 && self.tags[i] == pc;
         if hit {
-            let mut counter = self.state[i] & BC_COUNTER;
-            counter = if taken {
-                (counter + 1).min(3)
-            } else {
-                counter.saturating_sub(1)
-            };
-            self.state[i] = (self.state[i] & !BC_COUNTER) | counter;
-        } else if taken {
+            self.state[i] = (self.state[i] & !BC_TAKEN) | u8::from(taken);
+        } else if taken || mispredicted {
             self.tags[i] = pc;
-            self.state[i] = BC_VALID | if user { BC_USER } else { 0 } | 3;
+            self.state[i] = BC_VALID | if user { BC_USER } else { 0 } | u8::from(taken);
         }
     }
 }
@@ -1308,7 +1296,13 @@ impl CpuCore {
         };
         if enabled {
             let user = !self.is_supervisor();
-            self.oep060.branch_cache.update(self.ppc, taken, user);
+            // Without an entry a DBcc and a backward Bcc are expected to be
+            // taken (table 10-17).
+            let backward = dbcc || op >> 12 == 6 && self.oep060.words.operand != 0;
+            let mispredicted = predicted.unwrap_or(backward) != taken;
+            self.oep060
+                .branch_cache
+                .update(self.ppc, taken, mispredicted, user);
         }
         let condition = (op >> 8) & 15;
         if info.has(F_JUMP) {
