@@ -362,6 +362,9 @@ pub struct Oep060Timing {
     /// next one overlaps (MC68030UM 11.3.2).
     #[cfg_attr(feature = "serde", serde(default))]
     pub overlap_tail: i32,
+    /// 68020 and 68030: clocks the last write still holds the bus.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) write_held: i32,
     /// Extension words of the executing instruction.
     #[cfg_attr(feature = "serde", serde(default))]
     pub words: InsnWords,
@@ -1379,7 +1382,10 @@ impl CpuCore {
             super::types::CpuType::M68EC020
             | super::types::CpuType::M68020
             | super::types::CpuType::M68EC030
-            | super::types::CpuType::M68030 => self.cycles_020(raw, fetch_cached),
+            | super::types::CpuType::M68030 => {
+                let clocks = self.cycles_020(raw, fetch_cached);
+                self.memory_stall_020(clocks, fetch_stall)
+            }
             super::types::CpuType::M68EC040
             | super::types::CpuType::M68LC040
             | super::types::CpuType::M68040 => self

@@ -363,10 +363,11 @@ pub trait AddressBus {
     /// the cycle-accounted entry points ([`CpuCore::execute`](super::cpu::CpuCore::execute),
     /// [`CpuCore::step`](super::cpu::CpuCore::step) and the `run_for_cycles`
     /// family). [`CpuCore::run_batch`](super::cpu::CpuCore::run_batch) does not
-    /// keep cycle accounting and never reads it. Other CPU models ignore it:
-    /// the 68020/68030 tables already select their cache or non-cache case
-    /// from [`instruction_fetches_were_cached`](Self::instruction_fetches_were_cached),
-    /// and the 68060 model gates pairing and branch folding on
+    /// keep cycle accounting and never reads it. The 68020/68030 tables
+    /// select their cache or non-cache case from
+    /// [`instruction_fetches_were_cached`](Self::instruction_fetches_were_cached)
+    /// and include a bus without wait states, so for these return only the
+    /// wait states. The 68000 and 68010 ignore it, and the 68060 model gates pairing and branch folding on
     /// [`last_fetch_was_cached`](Self::last_fetch_was_cached).
     ///
     /// The default of zero keeps the cache-hit costs.
@@ -381,8 +382,9 @@ pub trait AddressBus {
     /// Read once per instruction, where
     /// [`instruction_fetch_stall_cycles`](Self::instruction_fetch_stall_cycles)
     /// is. The 68060 model adds `wait` to the instruction and holds the next
-    /// data access until the line is complete (MC68060UM 10.3.4). The other
-    /// models ignore it.
+    /// data access until the line is complete (MC68060UM 10.3.4). The
+    /// 68020 and 68030 take `wait`, and after a write they hold the next bus
+    /// access for `bus` clocks. The other models ignore it.
     fn take_data_stall(&mut self) -> DataStall {
         DataStall::default()
     }

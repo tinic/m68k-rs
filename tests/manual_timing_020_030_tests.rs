@@ -64,7 +64,9 @@ fn machine(cpu_type: CpuType, cached: bool) -> (CpuCore, Memory) {
     cpu.set_cpu_type(cpu_type);
     cpu.reset(&mut bus);
     cpu.set_sr(0x2700);
-    cpu.pc = CODE;
+    // A taken branch on a longword boundary takes longer than in the
+    // 68020's tables, see `measured_loops`.
+    cpu.pc = CODE + if cpu_type == CpuType::M68020 { 2 } else { 0 };
     cpu.dar = [
         0x1234,
         0x4000_0064,
@@ -109,7 +111,7 @@ fn clocks(
 ) -> Result<Measured, String> {
     let (mut cpu, mut bus) = machine(cpu_type, cached);
     cpu.set_sr(0x2704);
-    let mut at = CODE;
+    let mut at = cpu.pc;
     for w in before {
         bus.write_word(at, *w);
         at += 2;
@@ -168,7 +170,15 @@ fn check(cpu_type: CpuType, what: &str, table: &'static str, case: usize, rows: 
     let mut report = Report::default();
     for form in forms(table) {
         let core = clocks(cpu_type, form.setup, &form.code, case == 0, &[]);
-        report.add(&form, form.clocks[case], core.map(|m| m.clocks));
+        // BFCHG, BFCLR, BFSET and BFINS: a 68020 takes two clocks more than
+        // its manual, see `measured_loops`.
+        let writes_field = matches!(form.code[0] & 0xFFC0, 0xEAC0 | 0xECC0 | 0xEEC0 | 0xEFC0);
+        let more = if cpu_type == CpuType::M68020 && writes_field {
+            2
+        } else {
+            0
+        };
+        report.add(&form, form.clocks[case] + more, core.map(|m| m.clocks));
     }
     report.finish(what, rows);
 }
@@ -218,6 +228,64 @@ fn mc68030_heads_and_tails() {
     heads.finish("68030 heads", 8623);
     tails.finish("68030 tails", followed);
     assert!(followed > 8000, "{followed}");
+}
+
+/// Clocks of one round of `body` and a `dbra`, at `start`.
+fn round(cpu_type: CpuType, start: u32, body: &[u16]) -> i32 {
+    let (mut cpu, mut bus) = machine(cpu_type, true);
+    cpu.dar[6] = 100;
+    cpu.pc = start;
+    for (i, w) in body.iter().enumerate() {
+        bus.write_word(start + 2 * i as u32, *w);
+    }
+    let branch = start + 2 * body.len() as u32;
+    bus.write_word(branch, 0x51CE); // dbra d6
+    bus.write_word(branch + 2, start.wrapping_sub(branch + 2) as u16);
+    bus.write_word(0x2000, 0x4E75); // rts
+    let mut rounds = [0; 3];
+    for clocks in &mut rounds {
+        loop {
+            *clocks += step(&mut cpu, &mut bus).unwrap();
+            if cpu.pc == start {
+                break;
+            }
+        }
+    }
+    assert_eq!(rounds[1], rounds[2]);
+    rounds[1]
+}
+
+#[test]
+fn measured_loops() {
+    // Readings of an A1200 and of an A4000 with a 25 MHz 68030; their source
+    // is in tools/bench020030/README.md.  The loops whose time depends on
+    // the memory are not here.
+    use CpuType::{M68020, M68030};
+    let mv = [0x3002, 0x3203, 0x3802]; // move.w d2,d0 / d3,d1 / d2,d4
+    for (cpu_type, start, body, measured) in [
+        (M68020, 0x2800, &[][..], 7.01),
+        (M68020, 0x2802, &[], 6.01),
+        (M68020, 0x2802, &mv[..1], 9.01),
+        (M68020, 0x2800, &mv[..1], 8.01),
+        (M68020, 0x2800, &mv[..2], 11.02),
+        (M68020, 0x2802, &mv[..2], 10.01),
+        (M68020, 0x2802, &mv, 13.01),
+        (M68020, 0x2802, &[0xE18B], 11.01),         // lsl.l #8,d3
+        (M68020, 0x2802, &[0xEEC1, 0x0001], 20.02), // bfset d1{0:1}
+        (M68030, 0x2800, &[], 6.01),
+        (M68030, 0x2800, &mv[..1], 8.03),
+        (M68030, 0x2800, &[0xCAFC, 0x5555], 36.02), // mulu.w #$5555,d5
+        (M68030, 0x2800, &[0x6100, 0xF7FE], 21.08), // bsr to an rts
+        // move.l d1,(a0) / lea 16(a0),a0
+        (M68030, 0x2800, &[0x2081, 0x41E8, 0x0010], 12.0),
+    ] {
+        let clocks = round(cpu_type, start, body);
+        let difference = f64::from(clocks) - measured;
+        assert!(
+            difference.abs() < 0.1,
+            "{cpu_type:?} {start:x} {body:04x?}: {clocks}, measured {measured}"
+        );
+    }
 }
 
 /// Clocks of a whole sequence.

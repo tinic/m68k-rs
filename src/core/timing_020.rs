@@ -23,8 +23,25 @@
 //! make some operand reads one clock shorter (11.4).
 //!
 //! The tables include operand accesses on a 32-bit bus without wait states,
-//! three clocks each on the 68020 and two on the 68030.  A host adds only
-//! what its memory takes beyond that.
+//! three clocks each on the 68020 and two on the 68030.
+//!
+//! **Memory.** A host gives what its memory takes beyond that for each
+//! longword, with [`AddressBus::take_data_stall`](crate::AddressBus::take_data_stall)
+//! and `instruction_fetch_stall_cycles`.  The processor waits for a read.  It
+//! does not wait for a write: the bus controller completes it while the
+//! next instructions execute, and only the next access has to wait.
+//!
+//! **Measured.** Copperline's `timing-test` has the times of 61 loops on an
+//! Amiga 1200 (68EC020) and of 15 on an Amiga 4000 with a 25 MHz 68030.
+//! Their source is in `tools/bench020030/README.md`.
+//! The 68030 agrees with the manual.  The 68020 takes longer in two cases,
+//! and this model follows the processor there:
+//!
+//! - A taken `DBcc` from the cache takes one clock more than the table when
+//!   its operation word is on a longword boundary.  Only `DBcc` was measured;
+//!   the model does the same for `Bcc` and `BSR`.
+//! - A bit-field instruction that writes takes two clocks more than the
+//!   table (`BFSET` with a register and with memory, `BFINS` with memory).
 //!
 //! **Coprocessor.** A 68020 has an MC68881 and a 68030 an MC68882.  An
 //! instruction takes the overall time of tables 8-2, 8-3, 8-6, 8-7 and 8-8.
@@ -835,7 +852,7 @@ impl CpuCore {
                 (1, _) if self.d(usize::from(reg)) as u16 == 0xFFFF => {
                     row(Ea::None, c(10, 10), t(10, 0, 10, 13))
                 }
-                (1, _) => row(Ea::None, c(6, 9), t(6, 0, 6, 8)),
+                (1, _) => row(Ea::None, c(6 + self.refill_020(), 9), t(6, 0, 6, 8)),
                 // TRAPcc that does not trap.
                 (7, 2) => row(Ea::None, c(6, 7), t(6, 0, 6, 6)),
                 (7, 3) => row(Ea::None, c(8, 10), t(8, 0, 8, 8)),
@@ -843,8 +860,10 @@ impl CpuCore {
                 _ => row(Ea::Calculate, c(6, 6), t(0, 1, 5, 5)), // Scc
             },
             0x6 => match ((op >> 8) & 15, op as u8) {
-                (1, _) => row(Ea::None, c(7, 13), t(2, 0, 6, 9)), // BSR
-                _ if self.change_of_flow => row(Ea::None, c(6, 9), t(6, 0, 6, 8)),
+                (1, _) => row(Ea::None, c(7 + self.refill_020(), 13), t(2, 0, 6, 9)), // BSR
+                _ if self.change_of_flow => {
+                    row(Ea::None, c(6 + self.refill_020(), 9), t(6, 0, 6, 8))
+                }
                 (_, 0) => row(Ea::None, c(6, 7), t(6, 0, 6, 6)),
                 (_, 0xFF) => row(Ea::None, c(6, 9), t(6, 0, 6, 8)),
                 _ => row(Ea::None, c(4, 5), t(4, 0, 4, 4)),
@@ -862,8 +881,9 @@ impl CpuCore {
                     0 => ([c(6, 7), c(11, 12), c(15, 16)], [8, 10, 14]), // BFTST
                     1 | 3 => ([c(8, 8), c(13, 13), c(18, 18)], [10, 12, 18]), // BFEXTU, BFEXTS
                     5 => ([c(18, 18), c(24, 24), c(32, 32)], [20, 22, 28]), // BFFFO
-                    7 => ([c(10, 10), c(14, 15), c(20, 21)], [12, 12, 18]), // BFINS
-                    _ => ([c(12, 12), c(16, 16), c(24, 24)], [14, 14, 22]), // BFCHG, BFCLR, BFSET
+                    // The 68020 has two more than the manual, see "Measured".
+                    7 => ([c(12, 12), c(16, 17), c(22, 23)], [12, 12, 18]), // BFINS
+                    _ => ([c(14, 14), c(18, 18), c(26, 26)], [14, 14, 22]), // BFCHG, BFCLR, BFSET
                 };
                 let clocks = m68030[span];
                 if span == 0 {
@@ -969,6 +989,12 @@ impl CpuCore {
         })
     }
 
+    /// What a taken branch from the cache takes beyond the 68020's table.
+    /// See "Measured" at the top of this file.
+    fn refill_020(&self) -> i32 {
+        i32::from(self.ppc.is_multiple_of(4))
+    }
+
     fn is_030_timing(&self) -> bool {
         matches!(self.cpu_type, CpuType::M68030 | CpuType::M68EC030)
     }
@@ -1046,6 +1072,24 @@ impl CpuCore {
             }
             _ => None,
         }
+    }
+
+    /// Adds what the memory takes beyond the tables to the `clocks` of an
+    /// instruction.  See "Memory" at the top of this file.
+    pub(crate) fn memory_stall_020(&mut self, clocks: i32, fetch_stall: u32) -> i32 {
+        let signed = |clocks: u32| i32::try_from(clocks).unwrap_or(i32::MAX / 4);
+        let stall = std::mem::take(&mut self.oep060.data_stall);
+        let (wait, write) = (signed(stall.wait), signed(stall.bus));
+        let mut clocks = clocks.saturating_add(signed(fetch_stall));
+        let held = &mut self.oep060.write_held;
+        if wait == 0 && write == 0 {
+            *held = (*held - clocks).max(0);
+        } else {
+            // The access is after the first clock of the instruction.
+            clocks = clocks.saturating_add(wait + (*held - 1).max(0));
+            *held = write;
+        }
+        clocks
     }
 
     /// Clocks of the 68020 or 68030 instruction that just retired.  `raw` is
@@ -1167,18 +1211,35 @@ mod tests {
     }
 
     #[test]
-    fn a_branch_costs_the_tables_figure_at_any_alignment() {
-        // 8.2.15.  A measured A1200 takes one clock more for a taken DBcc
-        // on a longword boundary, which the manual does not have.
+    fn a_taken_dbcc_takes_one_clock_more_on_a_longword_boundary() {
+        // Measured on an A1200; a 68030 takes 6 clocks on a boundary too.
         let mut cpu = CpuCore::new();
-        cpu.set_cpu_type(CpuType::M68020);
         cpu.ir = 0x51C8; // DBF D0
         cpu.dar[0] = 7;
-        for ppc in [0x3000, 0x3002, 0x3004, 0x3006] {
+        for (cpu_type, ppc, clocks) in [
+            (CpuType::M68020, 0x3000, 7),
+            (CpuType::M68020, 0x3002, 6),
+            (CpuType::M68030, 0x3000, 6),
+        ] {
+            cpu.set_cpu_type(cpu_type);
             cpu.ppc = ppc;
-            assert_eq!(cpu.cycles_020(12, true), 6);
-            assert_eq!(cpu.cycles_020(12, false), 9);
+            assert_eq!(cpu.cycles_020(12, true), clocks);
         }
+    }
+
+    #[test]
+    fn a_write_holds_the_next_access_only() {
+        let mut cpu = CpuCore::new();
+        cpu.set_cpu_type(CpuType::M68030);
+        let mut step = |clocks, wait, bus| {
+            cpu.oep060.data_stall = crate::core::memory::DataStall { wait, busy: 0, bus };
+            cpu.memory_stall_020(clocks, 0)
+        };
+        assert_eq!(step(3, 0, 12), 3); // a write to slow memory
+        assert_eq!(step(6, 0, 0), 6); // no access
+        assert_eq!(step(3, 0, 12), 3 + 5); // the next one waits for the first
+        assert_eq!(step(5, 4, 0), 5 + 4 + 11); // a read too
+        assert_eq!(step(5, 4, 0), 5 + 4);
     }
 
     #[test]

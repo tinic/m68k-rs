@@ -225,8 +225,8 @@ fn execute_charges_the_stall_against_the_cycle_budget() {
 }
 
 #[test]
-fn other_models_ignore_the_stall_hook() {
-    for cpu_type in [CpuType::M68000, CpuType::M68020, CpuType::M68030] {
+fn the_68000_and_68010_ignore_the_stall_hook() {
+    for cpu_type in [CpuType::M68000, CpuType::M68010] {
         let mut plain = CacheBus::new(false);
         let mut cpu_plain = setup(cpu_type, &mut plain);
         load_program(&mut plain);
