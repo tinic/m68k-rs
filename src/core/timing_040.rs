@@ -15,6 +15,10 @@
 //! aligned, and the host bus bills memory latency.  The manual names no
 //! clocks for an address that uses a register which the instruction before
 //! it changes, and the model has none.
+//!
+//! Measured on an A4000 with a 25 MHz A3640 (`tools/bench040/README.md`),
+//! where the manual has less: a loop of a `DBcc` alone takes four clocks for
+//! each round and not three, and `CPUSHL` ten and not six ("6 + Idle").
 
 use super::cpu::CpuCore;
 use super::timing_040_rules::{self as t, Ea, Rule};
@@ -60,6 +64,9 @@ pub struct Pipeline040 {
     normalization: i64,
     /// Results of FP0-FP7.
     fpu_registers: [i64; 8],
+    /// The last `DBcc` that looped.
+    #[cfg_attr(feature = "serde", serde(default))]
+    looped: i64,
 }
 
 impl Default for Pipeline040 {
@@ -73,11 +80,14 @@ impl Default for Pipeline040 {
             fpu_execute: 0,
             normalization: 0,
             fpu_registers: [0; 8],
+            looped: -Self::LOOP,
         }
     }
 }
 
 impl Pipeline040 {
+    /// Least clocks from one `DBcc` that loops to the next (measured).
+    const LOOP: i64 = 4;
     /// Clocks from the start of the calculate stage to that of the execute
     /// stage (figure 10-1).
     const DEPTH: i64 = 2;
@@ -497,7 +507,7 @@ fn integer_times(op: u16, words: &InsnWords, outcome: Outcome) -> Option<Times> 
                 let clocks = match (op & 0x20 != 0, (op >> 3) & 3) {
                     (false, 2) => 266,
                     (false, _) => 9,
-                    (true, 1) => 6,
+                    (true, 1) => 10, // measured
                     (true, _) => 267,
                 };
                 locked(clocks, 0, clocks)
@@ -694,7 +704,12 @@ impl CpuCore {
                 if op & 0xFE00 == 0xF200 {
                     pipeline.execute = pipeline.execute.max(pipeline.fpu_idle());
                 }
-                pipeline.issue(times, 0);
+                if dbcc && outcome.taken {
+                    pipeline.issue(times, pipeline.looped + Pipeline040::LOOP);
+                    pipeline.looped = pipeline.execute;
+                } else {
+                    pipeline.issue(times, 0);
+                }
                 (pipeline.execute - before) as i32
             }
             None => pipeline.flush((raw / 4).max(1)),

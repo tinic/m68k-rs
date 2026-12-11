@@ -164,8 +164,14 @@ fn mc68040_section_10() {
     let mut base = Report::default();
     for form in forms(include_str!("fixtures/timing/m68040.txt")) {
         let run = |before| clocks(CpuType::M68040, &form, before);
-        total.add(&form, form.clocks[0], run(Before::OneClock));
-        base.add(&form, form.clocks[1], run(Before::Divide));
+        // Measured: CPUSHL takes ten clocks where the manual has "6 + Idle".
+        let more = if form.assembly.starts_with("cpushl") {
+            4
+        } else {
+            0
+        };
+        total.add(&form, form.clocks[0] + more, run(Before::OneClock));
+        base.add(&form, form.clocks[1] + more, run(Before::Divide));
     }
     total.finish("68040", 3620);
     base.finish("68040 base time", 3620);
@@ -175,4 +181,43 @@ fn mc68040_section_10() {
 fn mc68060_section_10() {
     let table = include_str!("fixtures/timing/m68060.txt");
     check(CpuType::M68060, "68060", table, 4574);
+}
+
+#[test]
+fn mc68040_measured_loops() {
+    // Readings of an A4000 with a 25 MHz A3640, see tools/bench040/README.md.
+    for (body, measured) in [
+        (&[][..], 4.06),
+        (&[0x3002], 4.08),                  // move.w d2,d0
+        (&[0xF468, 0x41E8, 0x0010], 15.08), // cpushl dc,(a0) / lea 16(a0),a0
+    ] {
+        let mut bus = Memory(vec![0; 0x10000]);
+        let mut cpu = CpuCore::new();
+        cpu.set_cpu_type(CpuType::M68040);
+        cpu.set_sr(0x2700);
+        cpu.pc = CODE;
+        cpu.dar[6] = 100;
+        cpu.dar[8] = 0x4000;
+        for (i, w) in body.iter().enumerate() {
+            bus.write_word(CODE + 2 * i as u32, *w);
+        }
+        let branch = CODE + 2 * body.len() as u32;
+        bus.write_word(branch, 0x51CE); // dbra d6
+        bus.write_word(branch + 2, CODE.wrapping_sub(branch + 2) as u16);
+        let mut clocks = 0;
+        for _ in 0..4 {
+            clocks = 0;
+            loop {
+                match cpu.step_with_hle_handler(&mut bus, &mut NoOpHleHandler) {
+                    StepResult::Ok { cycles } => clocks += cycles,
+                    other => panic!("{other:?}"),
+                }
+                if cpu.pc == CODE {
+                    break;
+                }
+            }
+        }
+        let difference = f64::from(clocks) - measured;
+        assert!(difference.abs() < 0.1, "{clocks}, measured {measured}");
+    }
 }
