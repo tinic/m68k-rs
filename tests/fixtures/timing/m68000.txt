@@ -1,0 +1,316 @@
+# Clocks of the 68000: M68000 User's Manual, section 8 (16-bit bus).
+#
+# Three entries are not used as printed. ANDI.L #,Dn has 14, the other
+# immediate operations 16, and so has MAME's microcoded core
+# (tests/fixtures/m68000). ADDQ.W #,An has 4, SUBQ 8, and MAME's core 8 for
+# both. TAS <M> has 14(2/1)+, where the two reads are the operation word and
+# the operand: the address calculation is in the 14 already.
+#
+# ea: addressing modes: name, mode and register field, extension words.
+# =: a table of the manual and its page, and what the machine needs to run it.
+# Then the clocks by addressing mode, and the instructions which have them:
+# assembly, operation and extension words (behind a +: those that follow the
+# <ea>). "-" is an instruction without a variable <ea>.
+
+ea Dn  01
+ea (An)  11
+ea (An)+  19
+ea -(An)  21
+ea (d16,An)  29 0010
+ea (d8,An,Xn)  31 3008
+ea (xxx).W  38 4000
+ea (xxx).L  39 00004000
+ea (d16,PC)  3a 00fe
+ea (d8,PC,Xn)  3b 3806
+ea An  09
+ea Dn'  00
+ea An'  08
+
+= 8-2  p. 8-2
+* Dn 4  (An) 8  (An)+ 8  -(An) 10  (d16,An) 12  (d8,An,Xn) 14  (xxx).W 12  (xxx).L 16  (d16,PC) 12
+   (d8,PC,Xn) 14
+    move.b <ea>,d0 1000
+* Dn 8  (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20  (d16,PC)
+   16  (d8,PC,Xn) 18
+    move.b <ea>,(a2) 1480 | move.b <ea>,(a2)+ 14c0 | move.b <ea>,-(a2) 1500
+* Dn 12  (An) 16  (An)+ 16  -(An) 18  (d16,An) 20  (d8,An,Xn) 22  (xxx).W 20  (xxx).L 24  (d16,PC)
+   20  (d8,PC,Xn) 22
+    move.b <ea>,(16,a2) 1540+0010 | move.b <ea>,$4000.w 11c0+4000
+* Dn 14  (An) 18  (An)+ 18  -(An) 20  (d16,An) 22  (d8,An,Xn) 24  (xxx).W 22  (xxx).L 26  (d16,PC)
+   22  (d8,PC,Xn) 24
+    move.b <ea>,(8,a2,d3.w) 1580+3008
+* Dn 16  (An) 20  (An)+ 20  -(An) 22  (d16,An) 24  (d8,An,Xn) 26  (xxx).W 24  (xxx).L 28  (d16,PC)
+   24  (d8,PC,Xn) 26
+    move.b <ea>,$4000.l 13c0+00004000
+* Dn 4  (An) 8  (An)+ 8  -(An) 10  (d16,An) 12  (d8,An,Xn) 14  (xxx).W 12  (xxx).L 16  (d16,PC) 12
+   (d8,PC,Xn) 14  An 4
+    move.w <ea>,d0 3000 | movea.w <ea>,a0 3040
+* Dn 8  (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20  (d16,PC)
+   16  (d8,PC,Xn) 18  An 8
+    move.w <ea>,(a2) 3480 | move.w <ea>,(a2)+ 34c0 | move.w <ea>,-(a2) 3500
+* Dn 12  (An) 16  (An)+ 16  -(An) 18  (d16,An) 20  (d8,An,Xn) 22  (xxx).W 20  (xxx).L 24  (d16,PC)
+   20  (d8,PC,Xn) 22  An 12
+    move.w <ea>,(16,a2) 3540+0010 | move.w <ea>,$4000.w 31c0+4000
+* Dn 14  (An) 18  (An)+ 18  -(An) 20  (d16,An) 22  (d8,An,Xn) 24  (xxx).W 22  (xxx).L 26  (d16,PC)
+   22  (d8,PC,Xn) 24  An 14
+    move.w <ea>,(8,a2,d3.w) 3580+3008
+* Dn 16  (An) 20  (An)+ 20  -(An) 22  (d16,An) 24  (d8,An,Xn) 26  (xxx).W 24  (xxx).L 28  (d16,PC)
+   24  (d8,PC,Xn) 26  An 16
+    move.w <ea>,$4000.l 33c0+00004000
+* - 8
+    move.b #$12,d0 103c0012 | move.w #$12,d0 303c0012 | movea.w #$12,a0 307c0012
+* - 12
+    move.b #$12,(a2) 14bc0012 | move.b #$12,(a2)+ 14fc0012 | move.b #$12,-(a2) 153c0012 |
+    move.w #$12,(a2) 34bc0012 | move.w #$12,(a2)+ 34fc0012 | move.w #$12,-(a2) 353c0012
+* - 16
+    move.b #$12,(16,a2) 157c00120010 | move.b #$12,$4000.w 11fc00124000 |
+    move.w #$12,(16,a2) 357c00120010 | move.w #$12,$4000.w 31fc00124000
+* - 18
+    move.b #$12,(8,a2,d3.w) 15bc00123008 | move.w #$12,(8,a2,d3.w) 35bc00123008
+* - 20
+    move.b #$12,$4000.l 13fc001200004000 | move.w #$12,$4000.l 33fc001200004000
+
+= 8-3  p. 8-3
+* Dn 4  (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20  (d16,PC)
+   16  (d8,PC,Xn) 18  An 4
+    move.l <ea>,d0 2000 | movea.l <ea>,a0 2040
+* Dn 12  (An) 20  (An)+ 20  -(An) 22  (d16,An) 24  (d8,An,Xn) 26  (xxx).W 24  (xxx).L 28  (d16,PC)
+   24  (d8,PC,Xn) 26  An 12
+    move.l <ea>,(a2) 2480 | move.l <ea>,(a2)+ 24c0 | move.l <ea>,-(a2) 2500
+* Dn 16  (An) 24  (An)+ 24  -(An) 26  (d16,An) 28  (d8,An,Xn) 30  (xxx).W 28  (xxx).L 32  (d16,PC)
+   28  (d8,PC,Xn) 30  An 16
+    move.l <ea>,(16,a2) 2540+0010 | move.l <ea>,$4000.w 21c0+4000
+* Dn 18  (An) 26  (An)+ 26  -(An) 28  (d16,An) 30  (d8,An,Xn) 32  (xxx).W 30  (xxx).L 34  (d16,PC)
+   30  (d8,PC,Xn) 32  An 18
+    move.l <ea>,(8,a2,d3.w) 2580+3008
+* Dn 20  (An) 28  (An)+ 28  -(An) 30  (d16,An) 32  (d8,An,Xn) 34  (xxx).W 32  (xxx).L 36  (d16,PC)
+   32  (d8,PC,Xn) 34  An 20
+    move.l <ea>,$4000.l 23c0+00004000
+* - 12
+    move.l #$12,d0 203c00000012 | movea.l #$12,a0 207c00000012
+* - 20
+    move.l #$12,(a2) 24bc00000012 | move.l #$12,(a2)+ 24fc00000012 |
+    move.l #$12,-(a2) 253c00000012
+* - 24
+    move.l #$12,(16,a2) 257c000000120010 | move.l #$12,$4000.w 21fc000000124000
+* - 26
+    move.l #$12,(8,a2,d3.w) 25bc000000123008
+* - 28
+    move.l #$12,$4000.l 23fc0000001200004000
+
+= 8-4  p. 8-4
+* Dn 4  (An) 8  (An)+ 8  -(An) 10  (d16,An) 12  (d8,An,Xn) 14  (xxx).W 12  (xxx).L 16  (d16,PC) 12
+   (d8,PC,Xn) 14
+    add.b <ea>,d0 d000 | sub.b <ea>,d0 9000 | and.b <ea>,d0 c000 | or.b <ea>,d0 8000 |
+    cmp.b <ea>,d0 b000 | add.w <ea>,d0 d040 | sub.w <ea>,d0 9040 | and.w <ea>,d0 c040 |
+    or.w <ea>,d0 8040 | cmp.w <ea>,d0 b040
+* (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20
+    add.b d1,<ea> d300 | sub.b d1,<ea> 9300 | and.b d1,<ea> c300 | or.b d1,<ea> 8300 |
+    add.w d1,<ea> d340 | sub.w d1,<ea> 9340 | and.w d1,<ea> c340 | or.w d1,<ea> 8340
+* (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20  Dn' 4
+    eor.b d1,<ea> b300 | eor.w d1,<ea> b340
+* Dn 8  (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20  (d16,PC)
+   16  (d8,PC,Xn) 18
+    adda.w <ea>,a0 d0c0 | suba.w <ea>,a0 90c0
+* Dn 6  (An) 10  (An)+ 10  -(An) 12  (d16,An) 14  (d8,An,Xn) 16  (xxx).W 14  (xxx).L 18  (d16,PC)
+   14  (d8,PC,Xn) 16
+    cmpa.w <ea>,a0 b0c0
+* Dn 8  (An) 14  (An)+ 14  -(An) 16  (d16,An) 18  (d8,An,Xn) 20  (xxx).W 18  (xxx).L 22  (d16,PC)
+   18  (d8,PC,Xn) 20
+    add.l <ea>,d0 d080 | sub.l <ea>,d0 9080 | and.l <ea>,d0 c080 | or.l <ea>,d0 8080 |
+    adda.l <ea>,a0 d1c0 | suba.l <ea>,a0 91c0
+* Dn 6  (An) 14  (An)+ 14  -(An) 16  (d16,An) 18  (d8,An,Xn) 20  (xxx).W 18  (xxx).L 22  (d16,PC)
+   18  (d8,PC,Xn) 20
+    cmp.l <ea>,d0 b080 | cmpa.l <ea>,a0 b1c0
+* (An) 20  (An)+ 20  -(An) 22  (d16,An) 24  (d8,An,Xn) 26  (xxx).W 24  (xxx).L 28
+    add.l d1,<ea> d380 | sub.l d1,<ea> 9380 | and.l d1,<ea> c380 | or.l d1,<ea> 8380
+* (An) 20  (An)+ 20  -(An) 22  (d16,An) 24  (d8,An,Xn) 26  (xxx).W 24  (xxx).L 28  Dn' 8
+    eor.l d1,<ea> b380
+* - 12
+    adda.w #$12,a0 d0fc0012 | suba.w #$12,a0 90fc0012
+* - 10
+    cmpa.w #$12,a0 b0fc0012
+* - 16
+    adda.l #$12,a0 d1fc00000012 | suba.l #$12,a0 91fc00000012
+* - 14
+    cmpa.l #$12,a0 b1fc00000012
+* - 58
+    mulu.w #$5555,d0 c0fc5555
+* - 74
+    mulu.w #$ffff,d0 c0fcffff | muls.w #$5555,d0 c1fc5555
+* - 44
+    muls.w #$ffff,d0 c1fcffff
+
+= 8-5  p. 8-5
+* Dn' 8  (An) 16  (An)+ 16  -(An) 18  (d16,An) 20  (d8,An,Xn) 22  (xxx).W 20  (xxx).L 24
+    addi.b #$12,<ea> 06000012 | subi.b #$12,<ea> 04000012 | andi.b #$12,<ea> 02000012 |
+    ori.b #$12,<ea> 00000012 | eori.b #$12,<ea> 0a000012 | addi.w #$12,<ea> 06400012 |
+    subi.w #$12,<ea> 04400012 | andi.w #$12,<ea> 02400012 | ori.w #$12,<ea> 00400012 |
+    eori.w #$12,<ea> 0a400012
+* Dn' 8  (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20
+    cmpi.b #$12,<ea> 0c000012 | cmpi.w #$12,<ea> 0c400012
+* Dn' 4  (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20
+    addq.b #1,<ea> 5200 | subq.b #1,<ea> 5300
+* Dn' 4  An' 8  (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20
+    addq.w #1,<ea> 5240 | subq.w #1,<ea> 5340
+* Dn' 16  (An) 28  (An)+ 28  -(An) 30  (d16,An) 32  (d8,An,Xn) 34  (xxx).W 32  (xxx).L 36
+    addi.l #$12,<ea> 068000000012 | subi.l #$12,<ea> 048000000012 | andi.l #$12,<ea> 028000000012 |
+    ori.l #$12,<ea> 008000000012 | eori.l #$12,<ea> 0a8000000012
+* Dn' 14  (An) 20  (An)+ 20  -(An) 22  (d16,An) 24  (d8,An,Xn) 26  (xxx).W 24  (xxx).L 28
+    cmpi.l #$12,<ea> 0c8000000012
+* Dn' 8  An' 8  (An) 20  (An)+ 20  -(An) 22  (d16,An) 24  (d8,An,Xn) 26  (xxx).W 24  (xxx).L 28
+    addq.l #1,<ea> 5280 | subq.l #1,<ea> 5380
+* - 4
+    moveq #1,d0 7001
+
+= 8-6  p. 8-6
+* Dn' 4  (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20
+    clr.b <ea> 4200 | neg.b <ea> 4400 | negx.b <ea> 4000 | not.b <ea> 4600 | clr.w <ea> 4240 |
+    neg.w <ea> 4440 | negx.w <ea> 4040 | not.w <ea> 4640 | tst.l <ea> 4a80 | sf <ea> 51c0
+* Dn' 4  (An) 8  (An)+ 8  -(An) 10  (d16,An) 12  (d8,An,Xn) 14  (xxx).W 12  (xxx).L 16
+    tst.b <ea> 4a00 | tst.w <ea> 4a40
+* Dn' 6  (An) 20  (An)+ 20  -(An) 22  (d16,An) 24  (d8,An,Xn) 26  (xxx).W 24  (xxx).L 28
+    clr.l <ea> 4280 | neg.l <ea> 4480 | negx.l <ea> 4080 | not.l <ea> 4680
+* Dn' 6  (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20
+    nbcd <ea> 4800 | st <ea> 50c0
+* Dn' 4  (An) 14  (An)+ 14  -(An) 16  (d16,An) 18  (d8,An,Xn) 20  (xxx).W 18  (xxx).L 22
+    tas <ea> 4ac0
+
+= 8-7  p. 8-6
+* (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20
+    asl.w <ea> e1c0 | asr.w <ea> e0c0 | lsl.w <ea> e3c0 | lsr.w <ea> e2c0 | rol.w <ea> e7c0 |
+    ror.w <ea> e6c0 | roxl.w <ea> e5c0 | roxr.w <ea> e4c0
+* - 12
+    asl.b #3,d0 e700 | asr.b #3,d0 e600 | lsl.b #3,d0 e708 | lsr.b #3,d0 e608 | rol.b #3,d0 e718 |
+    ror.b #3,d0 e618 | roxl.b #3,d0 e710 | roxr.b #3,d0 e610 | asl.w #3,d0 e740 | asr.w #3,d0 e640 |
+    lsl.w #3,d0 e748 | lsr.w #3,d0 e648 | rol.w #3,d0 e758 | ror.w #3,d0 e658 | roxl.w #3,d0 e750 |
+    roxr.w #3,d0 e650
+* - 22
+    asl.b #8,d0 e100 | asr.b #8,d0 e000 | lsl.b #8,d0 e108 | lsr.b #8,d0 e008 | rol.b #8,d0 e118 |
+    ror.b #8,d0 e018 | roxl.b #8,d0 e110 | roxr.b #8,d0 e010 | asl.w #8,d0 e140 | asr.w #8,d0 e040 |
+    lsl.w #8,d0 e148 | lsr.w #8,d0 e048 | rol.w #8,d0 e158 | ror.w #8,d0 e058 | roxl.w #8,d0 e150 |
+    roxr.w #8,d0 e050
+* - 14
+    asl.b d3,d0 e720 | asr.b d3,d0 e620 | lsl.b d3,d0 e728 | lsr.b d3,d0 e628 | rol.b d3,d0 e738 |
+    ror.b d3,d0 e638 | roxl.b d3,d0 e730 | roxr.b d3,d0 e630 | asl.w d3,d0 e760 | asr.w d3,d0 e660 |
+    lsl.w d3,d0 e768 | lsr.w d3,d0 e668 | rol.w d3,d0 e778 | ror.w d3,d0 e678 | roxl.w d3,d0 e770 |
+    roxr.w d3,d0 e670 | asl.l #3,d0 e780 | asr.l #3,d0 e680 | lsl.l #3,d0 e788 | lsr.l #3,d0 e688 |
+    rol.l #3,d0 e798 | ror.l #3,d0 e698 | roxl.l #3,d0 e790 | roxr.l #3,d0 e690
+* - 24
+    asl.l #8,d0 e180 | asr.l #8,d0 e080 | lsl.l #8,d0 e188 | lsr.l #8,d0 e088 | rol.l #8,d0 e198 |
+    ror.l #8,d0 e098 | roxl.l #8,d0 e190 | roxr.l #8,d0 e090
+* - 16
+    asl.l d3,d0 e7a0 | asr.l d3,d0 e6a0 | lsl.l d3,d0 e7a8 | lsr.l d3,d0 e6a8 | rol.l d3,d0 e7b8 |
+    ror.l d3,d0 e6b8 | roxl.l d3,d0 e7b0 | roxr.l d3,d0 e6b0
+
+= 8-8  p. 8-7
+* Dn 8
+    bchg d0,d1 0140 | bset d0,d1 01c0
+* Dn 12
+    bchg #20,d1 08400014 | bset #20,d1 08c00014
+* (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20
+    bchg d1,<ea> 0340 | bclr d1,<ea> 0380 | bset d1,<ea> 03c0 | btst #3,<ea> 08000003
+* (An) 16  (An)+ 16  -(An) 18  (d16,An) 20  (d8,An,Xn) 22  (xxx).W 20  (xxx).L 24
+    bchg #3,<ea> 08400003 | bclr #3,<ea> 08800003 | bset #3,<ea> 08c00003
+* Dn 10
+    bclr d0,d1 0180 | btst #20,d1 08000014
+* Dn 14
+    bclr #20,d1 08800014
+* Dn 6
+    btst d0,d1 0100
+* (An) 8  (An)+ 8  -(An) 10  (d16,An) 12  (d8,An,Xn) 14  (xxx).W 12  (xxx).L 16
+    btst d1,<ea> 0300
+
+= 8-10  p. 8-8
+* (An) 8  (d16,An) 10  (d8,An,Xn) 14  (xxx).W 10  (xxx).L 12  (d16,PC) 10  (d8,PC,Xn) 14
+    jmp <ea> 4ec0
+* (An) 16  (d16,An) 18  (d8,An,Xn) 22  (xxx).W 18  (xxx).L 20  (d16,PC) 18  (d8,PC,Xn) 22
+    jsr <ea> 4e80
+* (An) 4  (d16,An) 8  (d8,An,Xn) 12  (xxx).W 8  (xxx).L 12  (d16,PC) 8  (d8,PC,Xn) 12
+    lea <ea>,a0 41c0
+* (An) 12  (d16,An) 16  (d8,An,Xn) 20  (xxx).W 16  (xxx).L 20  (d16,PC) 16  (d8,PC,Xn) 20
+    pea <ea> 4840
+* (An) 20  (An)+ 20  (d16,An) 24  (d8,An,Xn) 26  (xxx).W 24  (xxx).L 28  (d16,PC) 24  (d8,PC,Xn)
+   26
+    movem.w <ea>,d4-d5 4c800030
+* (An) 16  (d16,An) 20  (d8,An,Xn) 22  (xxx).W 20  (xxx).L 24
+    movem.w d4-d5,<ea> 48800030
+* -(An) 16
+    movem.w d4-d5,-(a1) 48800c00
+* (An) 28  (An)+ 28  (d16,An) 32  (d8,An,Xn) 34  (xxx).W 32  (xxx).L 36  (d16,PC) 32  (d8,PC,Xn)
+   34
+    movem.l <ea>,d4-d5 4cc00030
+* (An) 24  (d16,An) 28  (d8,An,Xn) 30  (xxx).W 28  (xxx).L 32
+    movem.l d4-d5,<ea> 48c00030
+* -(An) 24
+    movem.l d4-d5,-(a1) 48c00c00
+* (An) 40  (An)+ 40  (d16,An) 44  (d8,An,Xn) 46  (xxx).W 44  (xxx).L 48  (d16,PC) 44  (d8,PC,Xn)
+   46
+    movem.w <ea>,d4-d7/a3-a5 4c8038f0
+* (An) 36  (d16,An) 40  (d8,An,Xn) 42  (xxx).W 40  (xxx).L 44
+    movem.w d4-d7/a3-a5,<ea> 488038f0
+* -(An) 36
+    movem.w d4-d7/a3-a5,-(a1) 48800f1c
+* (An) 68  (An)+ 68  (d16,An) 72  (d8,An,Xn) 74  (xxx).W 72  (xxx).L 76  (d16,PC) 72  (d8,PC,Xn)
+   74
+    movem.l <ea>,d4-d7/a3-a5 4cc038f0
+* (An) 64  (d16,An) 68  (d8,An,Xn) 70  (xxx).W 68  (xxx).L 72
+    movem.l d4-d7/a3-a5,<ea> 48c038f0
+* -(An) 64
+    movem.l d4-d7/a3-a5,-(a1) 48c00f1c
+
+= 8-12  p. 8-10
+* Dn' 6  (An) 12  (An)+ 12  -(An) 14  (d16,An) 16  (d8,An,Xn) 18  (xxx).W 16  (xxx).L 20
+    move.w sr,<ea> 40c0
+* Dn 12  (An) 16  (An)+ 16  -(An) 18  (d16,An) 20  (d8,An,Xn) 22  (xxx).W 20  (xxx).L 24
+    move.w <ea>,ccr 44c0
+* Dn 10  (An) 14  (An)+ 14  -(An) 16  (d16,An) 18  (d8,An,Xn) 20  (xxx).W 18  (xxx).L 22
+    chk.w <ea>,d4 4980
+* - 20
+    andi.b #$1f,ccr 023c001f | eori.b #0,ccr 0a3c0000 | ori.b #0,ccr 003c0000 |
+    andi.w #$ffff,sr 027cffff | eori.w #0,sr 0a7c0000 | ori.w #0,sr 007c0000 | rte 4e73 | rtr 4e77
+* - 16
+    move.w #$2700,sr 46fc2700 | link.w a0,#-8 4e50fff8 | rts 4e75
+* - 6
+    exg d0,d1 c141 | exg a0,a1 c149 | exg d0,a1 c189
+* - 4
+    ext.w d0 4880 | ext.l d0 48c0 | move.l usp,a0 4e68 | move.l a1,usp 4e61 | nop 4e71 |
+    swap d0 4840 | trapv 4e76
+* - 132
+    reset 4e70
+* - 12
+    unlk a1 4e59
+
+= 8-11  p. 8-9
+* - 4
+    addx.b d1,d0 d101 | subx.b d1,d0 9101 | addx.w d1,d0 d141 | subx.w d1,d0 9141
+* - 18
+    addx.b -(a1),-(a2) d509 | subx.b -(a1),-(a2) 9509 | addx.w -(a1),-(a2) d549 |
+    subx.w -(a1),-(a2) 9549 | abcd -(a1),-(a2) c509 | sbcd -(a1),-(a2) 8509
+* - 12
+    cmpm.b (a1)+,(a2)+ b509 | cmpm.w (a1)+,(a2)+ b549
+* - 8
+    addx.l d1,d0 d181 | subx.l d1,d0 9181
+* - 30
+    addx.l -(a1),-(a2) d589 | subx.l -(a1),-(a2) 9589
+* - 20
+    cmpm.l (a1)+,(a2)+ b589
+* - 6
+    abcd d1,d0 c101 | sbcd d1,d0 8101
+
+= 8-9  p. 8-7
+* - 10
+    bne.s *+$10 660e | bne.w *+$100 660000fe | bra.s *+$10 600e | bra.w *+$100 600000fe |
+    dbra d0,*+$100 51c800fe
+* - 8
+    beq.s *+$10 670e
+* - 12
+    beq.w *+$100 670000fe | dbne d0,*+$100 56c800fe
+* - 18
+    bsr.s *+$10 610e | bsr.w *+$100 610000fe
+
+= 8-13  p. 8-10
+* - 16
+    movep.w d1,(16,a1) 03890010 | movep.w (16,a1),d0 01090010
+* - 24
+    movep.l d1,(16,a1) 03c90010 | movep.l (16,a1),d0 01490010

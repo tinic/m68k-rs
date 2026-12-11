@@ -8,16 +8,16 @@
 //! free ([`Pipeline040`]) and charges what each instruction adds to the end
 //! of the execute stage.  The examples of section 10.2 are unit tests.
 //!
-//! The rows by addressing mode (10.4, 10.6, 10.7.2) are generated from the
-//! text of the manual, in `timing_040_tables`; this file has the list of
-//! 10.5, the floating-point stages of 10.7.3 and the choice of the row.
+//! The clocks by addressing mode (10.4, 10.6, 10.7.2) are in
+//! `timing_040_rules`; this file has the list of 10.5, the floating-point
+//! stages of 10.7.3 and the choice of the rule.
 //! The assumptions of 10.1 apply: all accesses hit the caches and are
 //! aligned, and the host bus bills memory latency.  The manual names no
 //! clocks for an address that uses a register which the instruction before
 //! it changes, and the model has none.
 
 use super::cpu::CpuCore;
-use super::timing_040_tables as t;
+use super::timing_040_rules::{self as t, Ea, Rule};
 use super::timing_060::InsnWords;
 
 /// `<ea>` calculate clocks, lead and base clocks of the execute stage.
@@ -126,8 +126,8 @@ impl Pipeline040 {
             .unwrap_or(0);
         if fpu.store {
             // The value is converted during the lead time and then stored.
-            let first = (start + Self::DEPTH).max(self.execute).max(operands);
-            let first = first.max(self.conversion);
+            let first = start + Self::DEPTH;
+            let first = first.max(operands).max(self.conversion);
             let end = first + i64::from(fpu.conversion.0 + fpu.execute + fpu.normalization.0);
             self.conversion = first + i64::from(fpu.conversion.1);
             return self.issue(times, end);
@@ -169,61 +169,61 @@ fn ea_of(op: u16) -> (u16, u16) {
     ((op >> 3) & 7, op & 7)
 }
 
-/// The column of the tables for an `<ea>` field and its index word, and
-/// whether the base register is the PC, which adds a clock to the calculate
-/// and to the lead time in the rows for the full format (10.1).
-fn column(mode: u16, reg: u16, index: u16) -> (usize, bool) {
+/// The addressing mode of an `<ea>` field and its index word, and whether
+/// the full format has the PC as its base register, which adds a clock to
+/// the calculate and to the lead time (10.1).
+fn addressing_mode(mode: u16, reg: u16, index: u16) -> (Ea, bool) {
     let pc = mode == 7;
     let indexed = if index & 0x0100 == 0 {
-        if pc { t::EA_IDXPC } else { t::EA_IDX }
+        if pc { Ea::PcBrief } else { Ea::Brief }
     } else if index & 7 == 0 {
         if index & 0x30 > 0x10 {
-            t::EA_FULL
+            Ea::FullDisplacement
         } else {
-            t::EA_BRX
+            Ea::Full
         }
     } else {
         // Without an index, postindexed is the same as preindexed.
         let post = index & 4 != 0 && index & 0x40 == 0;
         match (post, index & 3 > 1) {
-            (false, false) => t::EA_MI,
-            (false, true) => t::EA_MIO,
-            (true, false) => t::EA_PI,
-            (true, true) => t::EA_PIO,
+            (false, false) => Ea::Memory,
+            (false, true) => Ea::MemoryOuter,
+            (true, false) => Ea::PostIndexed,
+            (true, true) => Ea::PostIndexedOuter,
         }
     };
-    match (mode, reg) {
-        (0, _) => (t::EA_DN, false),
-        (1, _) => (t::EA_AN, false),
-        (2, _) => (t::EA_IND, false),
-        (3, _) => (t::EA_POST, false),
-        (4, _) => (t::EA_PRE, false),
-        (5, _) => (t::EA_D16, false),
-        (7, 0 | 1) => (t::EA_ABS, false),
-        (7, 2) => (t::EA_D16PC, false),
-        (7, 4) => (t::EA_IMM, false),
-        _ => (indexed, pc && index & 0x0100 != 0 && index & 0x80 == 0),
-    }
+    let ea = match (mode, reg) {
+        (0, _) => Ea::Dn,
+        (1, _) => Ea::An,
+        (2, _) => Ea::Indirect,
+        (3, _) => Ea::PostIncrement,
+        (4, _) => Ea::PreDecrement,
+        (5, _) => Ea::Displacement,
+        (7, 0 | 1) => Ea::Absolute,
+        (7, 2) => Ea::PcDisplacement,
+        (7, 4) => Ea::Immediate,
+        _ => return (indexed, pc && index & 0x0100 != 0 && index & 0x80 == 0),
+    };
+    (ea, false)
 }
 
-/// Look a row up; `None` where the manual has no entry.
-fn row(table: &t::Row, op: u16, words: &InsnWords) -> Option<Times> {
+/// The clocks of `rule` with the operand of the instruction.
+fn operand(rule: &Rule, op: u16, words: &InsnWords) -> Times {
     let (mode, reg) = ea_of(op);
-    cell(table, mode, reg, words.index[0])
+    with_operand(rule, mode, reg, words.index[0])
 }
 
-fn cell(table: &t::Row, mode: u16, reg: u16, index: u16) -> Option<Times> {
-    let (column, pc) = column(mode, reg, index);
-    let (c, l, b) = table[column];
+fn with_operand(rule: &Rule, mode: u16, reg: u16, index: u16) -> Times {
+    let (ea, pc) = addressing_mode(mode, reg, index);
+    let (calculate, lead, base) = rule.clocks(ea);
     let extra = i32::from(pc);
-    // Every instruction with an index extension word is interlocked (10.1).
-    let interlocked = column >= t::EA_IDX;
-    (c != 0).then_some(Times {
-        calculate: i32::from(c) + extra,
-        lead: i32::from(l) + extra,
-        base: i32::from(b),
-        interlocked,
-    })
+    Times {
+        calculate: calculate + extra,
+        lead: lead + extra,
+        base,
+        // Every instruction with an index extension word (10.1).
+        interlocked: ea.indexed(),
+    }
 }
 
 impl Times {
@@ -252,53 +252,40 @@ struct Outcome {
     condition: bool,
 }
 
-fn move_times(op: u16, words: &InsnWords) -> Option<Times> {
+fn move_times(op: u16, words: &InsnWords) -> Times {
     let (mode, reg) = ea_of(op);
     let (dst_mode, dst_reg) = ((op >> 6) & 7, (op >> 9) & 7);
     if dst_mode == 1 {
         let word = i32::from(op >> 12 == 3 && mode != 0 && !(mode == 7 && reg == 4));
-        return Some(row(&t::MOVEA, op, words)?.plus(0, word));
+        return operand(&t::MOVEA, op, words).plus(0, word);
     }
     let source_indexed = mode == 6 || mode == 7 && reg == 3;
     let dst_index = words.index[usize::from(source_indexed)];
-    let (destination, _) = column(dst_mode, dst_reg, dst_index);
-    let table = match destination {
-        t::EA_DN => &t::MOVE_DN,
-        t::EA_IND => &t::MOVE_IND,
-        t::EA_POST => &t::MOVE_POST,
-        t::EA_PRE => &t::MOVE_PRE,
-        t::EA_D16 => &t::MOVE_D16,
-        t::EA_ABS => &t::MOVE_ABS,
-        t::EA_IDX => &t::MOVE_IDX,
-        t::EA_MI => &t::MOVE_MI,
-        t::EA_MIO => &t::MOVE_MIO,
-        t::EA_PI => &t::MOVE_PI,
-        t::EA_PIO => &t::MOVE_PIO,
-        _ => &t::MOVE_FULL,
-    };
+    let (destination, _) = addressing_mode(dst_mode, dst_reg, dst_index);
     // 10.4 lists An with Dn, and one row for a base displacement.
     let mode = if mode == 1 { 0 } else { mode };
     let mut index = words.index[0];
     if index & 0x0107 == 0x0100 {
         index |= 0x20;
     }
-    let mut times = cell(table, mode, reg, index)?;
-    times.interlocked |= destination >= t::EA_IDX;
-    Some(times)
+    let mut times = with_operand(&t::move_to(destination), mode, reg, index);
+    times.interlocked |= destination.indexed();
+    times
 }
 
-fn bit_field_times(op: u16, words: &InsnWords) -> Option<Times> {
-    let (table, dynamic) = match (op >> 8) & 7 {
-        0 => (&t::BFTST, &t::BFTST_2),
-        1 | 3 => (&t::BFEXT, &t::BFEXT_2),
-        5 => (&t::BFFFO, &t::BFFFO_2),
-        7 => (&t::BFINS, &t::BFINS_2),
-        _ => (&t::BFCHG, &t::BFCHG_2),
+fn bit_field_times(op: u16, words: &InsnWords) -> Times {
+    let rule = match (op >> 8) & 7 {
+        0 => &t::BFTST,
+        1 | 3 => &t::BFEXT,
+        5 => &t::BFFFO,
+        7 => &t::BFINS,
+        _ => &t::BFCHG,
     };
+    let times = operand(rule, op, words).lock();
     if ea_of(op).0 == 0 {
-        // T1 for an immediate offset and width, T2 for one in a register.
-        let in_register = words.operand & 0x0820 != 0;
-        return Some(row(if in_register { dynamic } else { table }, op, words)?.lock());
+        // An offset or width in a register: a clock more in both stages.
+        let in_register = i32::from(words.operand & 0x0820 != 0);
+        return times.plus(in_register, in_register);
     }
     let (calculate, base) = match (words.crosses_long, (op >> 8) & 7) {
         (false, _) | (_, 0) => (0, 0),
@@ -306,20 +293,38 @@ fn bit_field_times(op: u16, words: &InsnWords) -> Option<Times> {
         (_, 7) => (7, 7),
         _ => (10, 9),
     };
-    Some(row(table, op, words)?.plus(calculate, base).lock())
+    times.plus(calculate, base)
+}
+
+/// MULU.L and MULS.L from the rule for a word.
+fn long_multiply(rule: &Rule, clocks: i32, op: u16, words: &InsnWords) -> Times {
+    let (mode, reg) = ea_of(op);
+    let extension = mode == 5 || mode == 7 && reg < 2;
+    operand(rule, op, words).plus(i32::from(extension), clocks)
+}
+
+/// A bit number in a register: a clock more than an immediate one in the
+/// execute stage, and one less to calculate the address, for BTST also in
+/// the full format.
+fn bit_in_register(rule: &Rule, op: u16, words: &InsnWords) -> Times {
+    let (mode, reg) = ea_of(op);
+    let test = op & 0xC0 == 0;
+    let full = words.index[0] & 0x0100 != 0 && (mode == 6 || mode == 7 && reg == 3);
+    let extension = mode == 5 || mode == 7 && reg < 2 || test && full;
+    operand(rule, op, words).plus(-i32::from(extension), 1)
 }
 
 fn group_4(op: u16, words: &InsnWords) -> Option<Times> {
     let (mode, _) = ea_of(op);
     Some(match op & 0x0FC0 {
-        0x00C0 => row(&t::FROMSR, op, words)?.lock(),
-        0x02C0 => row(&t::FROMCCR, op, words)?,
-        0x04C0 => row(&t::TOCCR, op, words)?,
-        0x06C0 => row(&t::TOSR, op, words)?.lock(),
+        0x00C0 => operand(&t::FROM_SR, op, words).lock(),
+        0x02C0 => operand(&t::FROM_CCR, op, words),
+        0x04C0 => operand(&t::TO_CCR, op, words),
+        0x06C0 => operand(&t::TO_SR, op, words).lock(),
         0x0800 if mode == 1 => times(3, 2, 1), // LINK.L
-        0x0800 => row(&t::NBCD, op, words)?,
+        0x0800 => operand(&t::NBCD, op, words),
         0x0840 if mode == 0 => times(1, 0, 2), // SWAP
-        0x0840 => row(&t::PEA, op, words)?,
+        0x0840 => operand(&t::PEA, op, words),
         0x0880 if mode == 0 => times(1, 0, 2), // EXT.W
         0x08C0 | 0x09C0 if mode == 0 => times(1, 0, 1), // EXT.L, EXTB.L
         0x0880 | 0x08C0 | 0x0C80 | 0x0CC0 => {
@@ -340,14 +345,22 @@ fn group_4(op: u16, words: &InsnWords) -> Option<Times> {
             } else {
                 (0, 0)
             };
-            let table = if load { &t::MOVEMFROM } else { &t::MOVEMTO };
-            row(table, op, words)?.plus(n + extra.0, n + extra.1).lock()
+            let table = if load {
+                &t::MOVEM_LOAD
+            } else {
+                &t::MOVEM_STORE
+            };
+            operand(table, op, words)
+                .plus(n + extra.0, n + extra.1)
+                .lock()
         }
-        0x0AC0 => row(&t::TAS, op, words)?.lock(),
-        0x0A00..=0x0A80 => row(&t::ADD, op, words)?, // TST
-        0x0C00 if words.operand & 0x0800 != 0 => row(&t::MULS_2, op, words)?,
-        0x0C00 => row(&t::MULU_2, op, words)?,
-        0x0C40 => row(&t::DIVL, op, words)?.lock(),
+        0x0AC0 => operand(&t::TAS, op, words).lock(),
+        0x0A00..=0x0A80 => operand(&t::ADD, op, words), // TST
+        // Four clocks more than MULS.W, six more than MULU.W, and one to
+        // calculate an address with an extension word.
+        0x0C00 if words.operand & 0x0800 != 0 => long_multiply(&t::MULS, 4, op, words),
+        0x0C00 => long_multiply(&t::MULU, 6, op, words),
+        0x0C40 => operand(&t::DIVL, op, words).lock(),
         0x0E40 => match op & 0x3F {
             0x10..=0x17 => times(3, 2, 1),  // LINK.W
             0x18..=0x1F => times(2, 1, 1),  // UNLK
@@ -364,12 +377,12 @@ fn group_4(op: u16, words: &InsnWords) -> Option<Times> {
             0x3B => locked(7, 1, 6),        // MOVEC Rn,Rc
             _ => return None,
         },
-        0x0E80 => row(&t::JSR, op, words)?,
-        0x0EC0 => row(&t::JMP, op, words)?,
-        _ if op & 0x01C0 == 0x01C0 => row(&t::LEA, op, words)?,
-        _ if op & 0x0140 == 0x0100 => row(&t::CHK, op, words)?.lock(),
-        0x0200..=0x0280 => row(&t::CLR, op, words)?,
-        _ => row(&t::NEG, op, words)?, // NEGX, NEG, NOT
+        0x0E80 => operand(&t::JSR, op, words),
+        0x0EC0 => operand(&t::JMP, op, words),
+        _ if op & 0x01C0 == 0x01C0 => operand(&t::LEA, op, words),
+        _ if op & 0x0140 == 0x0100 => operand(&t::CHK, op, words).lock(),
+        0x0200..=0x0280 => operand(&t::CMP, op, words),
+        _ => operand(&t::CMP, op, words), // NEGX, NEG, NOT
     })
 }
 
@@ -389,37 +402,36 @@ fn integer_times(op: u16, words: &InsnWords, outcome: Outcome) -> Option<Times> 
                 2 => locked(11, 2, 9),
                 _ => locked(13, 2, 11),
             },
-            0x0800 => row(&t::BTST, op, words)?,
-            0x0840..=0x08C0 => row(&t::BSET, op, words)?,
-            _ if op & 0x01C0 == 0x0100 => row(&t::BTST_2, op, words)?,
-            _ if op & 0x0100 != 0 => row(&t::BSET_2, op, words)?,
+            0x0800 => operand(&t::BTST, op, words),
+            0x0840..=0x08C0 => operand(&t::BSET, op, words),
+            _ if op & 0x01C0 == 0x0100 => bit_in_register(&t::BTST, op, words),
+            _ if op & 0x0100 != 0 => bit_in_register(&t::BSET, op, words),
             0x00C0 | 0x02C0 | 0x04C0 => {
                 let address = i32::from(words.operand & 0x8000 != 0);
                 let check = words.operand & 0x0800 != 0;
-                let table = if check { &t::CHK2 } else { &t::CMP2 };
-                let extra = if check { address } else { 0 };
-                row(table, op, words)?.plus(extra, extra).lock()
+                let extra = if check { address } else { 2 };
+                operand(&t::CHK2, op, words).plus(extra, extra).lock()
             }
             _ if op & 0x3F == 0x3C && size == 3 && outcome.condition => locked(56, 6, 49), // CAS2
             _ if op & 0x3F == 0x3C && size == 3 => locked(51, 6, 44),
-            0x0AC0 | 0x0CC0 | 0x0EC0 => row(&t::CAS, op, words)?.lock(),
+            0x0AC0 | 0x0CC0 | 0x0EC0 => operand(&t::CAS, op, words).lock(),
             0x0E00..=0x0E80 => {
                 let table = match (words.operand & 0x0800 != 0, words.operand & 0x8000 != 0) {
-                    (true, _) => &t::MOVESR,
-                    (_, true) => &t::MOVESA,
-                    _ => &t::MOVESD,
+                    (true, _) => &t::MOVES_STORE,
+                    (_, true) => &t::MOVES_TO_AN,
+                    _ => &t::MOVES_TO_DN,
                 };
-                row(table, op, words)?.lock()
+                operand(table, op, words).lock()
             }
             // ORI, ANDI, EORI to CCR and SR.
             _ if mode == 7 && reg == 4 && size == 0 => times(1, 0, 4),
             _ if mode == 7 && reg == 4 => locked(9, 1, 8),
-            0x0C00..=0x0C80 => row(&t::CMPI, op, words)?,
-            _ => row(&t::ADDI, op, words)?,
+            0x0C00..=0x0C80 => operand(&t::CMPI, op, words),
+            _ => operand(&t::ADDI, op, words),
         },
-        0x1..=0x3 => move_times(op, words)?,
+        0x1..=0x3 => move_times(op, words),
         0x4 => group_4(op, words)?,
-        0x5 if size != 3 => row(&t::ADDQ, op, words)?,
+        0x5 if size != 3 => operand(&t::ADDQ, op, words),
         0x5 if mode == 1 => match (outcome.taken, outcome.condition) {
             (true, _) => locked(3, 0, 3),
             _ => locked(4, 0, 4),
@@ -432,43 +444,42 @@ fn integer_times(op: u16, words: &InsnWords, outcome: Outcome) -> Option<Times> 
                 locked(5, 0, 5)
             }
         }
-        0x5 => row(&t::SCC, op, words)?,
+        0x5 => operand(&t::SCC, op, words),
         0x6 if op & 0x0F00 == 0x0100 => times(2, 1, 1), // BSR
         0x6 if outcome.taken => times(2, 0, 2),
         0x6 => times(3, 0, 3),
         0x7 => times(1, 0, 1),
-        0x8 if size == 3 => row(&t::DIVW, op, words)?.lock(),
+        0x8 if size == 3 => operand(&t::DIVW, op, words).lock(),
         // SBCD and ABCD
         0x8 | 0xC if op & 0x01F0 == 0x0100 => pair(times(1, 0, 3), times(3, 1, 3)),
         0x8 if op & 0x01F0 == 0x0140 => pair(times(1, 0, 3), times(3, 2, 3)), // PACK
         0x8 if op & 0x01F0 == 0x0180 => pair(times(1, 0, 4), times(3, 2, 4)), // UNPK
-        0x9 if size == 3 => row(&t::SUBA, op, words)?,
-        0xD if size == 3 => row(&t::ADDA, op, words)?,
+        0x9 if size == 3 => operand(&t::SUBA, op, words),
+        0xD if size == 3 => operand(&t::ADDA, op, words),
         0x9 | 0xD if op & 0x0130 == 0x0100 => pair(times(1, 0, 1), times(3, 1, 2)), // ADDX, SUBX
-        0xB if size == 3 => row(&t::CMPA, op, words)?,
+        0xB if size == 3 => operand(&t::CMPA, op, words),
         0xB if op & 0x0138 == 0x0108 => times(3, 1, 2), // CMPM
-        0xB if op & 0x0100 == 0 => row(&t::CMP, op, words)?,
-        0xC if size == 3 && op & 0x0100 != 0 => row(&t::MULS, op, words)?,
-        0xC if size == 3 => row(&t::MULU, op, words)?,
+        0xB if op & 0x0100 == 0 => operand(&t::CMP, op, words),
+        0xC if size == 3 && op & 0x0100 != 0 => operand(&t::MULS, op, words),
+        0xC if size == 3 => operand(&t::MULU, op, words),
         0xC if op & 0x01F8 == 0x0148 => times(2, 1, 1), // EXG Ay,Ax
         0xC if matches!(op & 0x01F8, 0x0140 | 0x0188) => times(1, 0, 1),
-        0x8 | 0x9 | 0xB..=0xD => row(&t::ADD, op, words)?,
-        0xE if op & 0x08C0 == 0x08C0 => bit_field_times(op, words)?,
+        0x8 | 0x9 | 0xB..=0xD => operand(&t::ADD, op, words),
+        0xE if op & 0x08C0 == 0x08C0 => bit_field_times(op, words),
         0xE => {
             let memory = size == 3;
             let kind = if memory { op >> 9 } else { op >> 3 } & 3;
-            let (immediate, in_register) = match kind {
-                0 if op & 0x0100 != 0 => (&t::ASL, &t::ASL_2),
-                0 | 1 => (&t::SHIFT, &t::SHIFT_2),
-                2 => (&t::ROX, &t::ROX_2),
-                _ => (&t::ROL, &t::ROL_2),
+            let rule = match kind {
+                0 if op & 0x0100 != 0 => &t::ASL,
+                0 | 1 => &t::LSL,
+                2 => &t::ROXL,
+                _ => &t::ROL,
             };
             if memory {
-                row(immediate, op, words)?
-            } else if op & 0x20 != 0 {
-                cell(in_register, 0, 0, 0)?
+                operand(rule, op, words)
             } else {
-                cell(immediate, 0, 0, 0)?
+                // A count in a register: a clock more.
+                with_operand(rule, 0, 0, 0).plus(0, i32::from(op & 0x20 != 0))
             }
         }
         0xF => match op & 0x0FC0 {
@@ -476,11 +487,11 @@ fn integer_times(op: u16, words: &InsnWords, outcome: Outcome) -> Option<Times> 
             0x0240 if mode == 1 && outcome.condition => times(9, 1, 7),
             0x0240 if mode == 1 => times(11, 1, 9),
             0x0240 if mode == 7 && reg >= 2 => times(6, 1, 5),
-            0x0240 => row(&t::FSCC, op, words)?,
+            0x0240 => operand(&t::FSCC, op, words),
             0x0280 | 0x02C0 if outcome.taken => times(7, 0, 7),
             0x0280 | 0x02C0 => times(6, 0, 6),
-            0x0300 => row(&t::FSAVE, op, words)?, // idle or null frame
-            0x0340 => row(&t::FRESTORE, op, words)?,
+            0x0300 => operand(&t::FSAVE, op, words), // idle or null frame
+            0x0340 => operand(&t::FRESTORE, op, words),
             // CINV and CPUSH: line, page, all; nothing modified or pending.
             0x0400..=0x04C0 => {
                 let clocks = match (op & 0x20 != 0, (op >> 3) & 3) {
@@ -526,15 +537,16 @@ fn fpu_times(op: u16, words: &InsnWords) -> Option<(Times, Option<FpuStages>)> {
         kind @ (0 | 2) => {
             let memory = kind == 2;
             let times = if memory {
-                let table = match format {
-                    0 => &t::FL,
-                    1 => &t::FS,
-                    2 => &t::FX,
-                    4 | 6 => &t::FBW,
-                    5 => &t::FD,
+                match format {
+                    4 | 6 if ea_of(op) == (7, 4) => {
+                        let (calculate, lead, base) = t::FP_LOAD_WORD_IMMEDIATE;
+                        times(calculate, lead, base)
+                    }
+                    0 | 1 | 4 | 6 => operand(&t::FP_LOAD, op, words),
+                    5 => operand(&t::FP_LOAD_DOUBLE, op, words),
+                    2 => operand(&t::FP_LOAD_DOUBLE, op, words).plus(1, 1),
                     _ => return None,
-                };
-                row(table, op, words)?
+                }
             } else {
                 times(2, 1, 2)
             };
@@ -596,13 +608,13 @@ fn fpu_times(op: u16, words: &InsnWords) -> Option<(Times, Option<FpuStages>)> {
         }
         3 => {
             let (table, stages) = match format {
-                0 | 4 | 6 => (&t::FOI, ((3, 9), 2, (3, 3))),
-                1 | 5 => (&t::FOSD, ((3, 3), 0, (0, 0))),
-                2 => (&t::FOX, ((4, 4), 0, (0, 0))),
+                0 | 4 | 6 => (&t::FP_STORE_INTEGER, ((3, 9), 2, (3, 3))),
+                1 | 5 => (&t::FP_STORE, ((3, 3), 0, (0, 0))),
+                2 => (&t::FP_STORE_EXTENDED, ((4, 4), 0, (0, 0))),
                 _ => return None,
             };
             Some((
-                row(table, op, words)?,
+                operand(table, op, words),
                 Some(FpuStages {
                     conversion: stages.0,
                     execute: stages.1,
@@ -613,7 +625,7 @@ fn fpu_times(op: u16, words: &InsnWords) -> Option<(Times, Option<FpuStages>)> {
                 }),
             ))
         }
-        4 | 5 => Some((row(&t::FCTL, op, words)?, None)),
+        4 | 5 => Some((operand(&t::FP_CONTROL, op, words), None)),
         6 | 7 => {
             // Three clocks for each register after the first, one for a
             // list in a data register.
@@ -624,7 +636,10 @@ fn fpu_times(op: u16, words: &InsnWords) -> Option<(Times, Option<FpuStages>)> {
                 (w & 0xFF).count_ones() as i32
             };
             let extra = 3 * (n - 1).max(0) + i32::from(dynamic);
-            Some((row(&t::FMOVEM, op, words)?.plus(extra, extra).lock(), None))
+            Some((
+                operand(&t::FMOVEM, op, words).plus(extra, extra).lock(),
+                None,
+            ))
         }
         _ => None,
     }
