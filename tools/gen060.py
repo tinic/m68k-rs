@@ -44,6 +44,8 @@ for k in ["dn", *MEM, *PC]:
     v = "d1" if k == "dn" else ea(k, "a1")
     for op, c in (("mulu.w", 2), ("muls.w", 2), ("divu.w", 22), ("divs.w", 22)): add("10-9", "10-16", c + EAT.get(k, 0), f"{op} {v},d0")
     for op, c in (("mulu.l", 2), ("muls.l", 2), ("divu.l", 38), ("divs.l", 38)): add("10-9", "10-16", c + EXT3.get(k, 0), f"{op} {v},d0")
+for op, c in (("mulu", 2), ("muls", 2), ("divu", 22), ("divs", 22)): add("10-9", "10-16", c, f"{op}.w #100,d0")
+for op, c in (("mulu", 3), ("muls", 3), ("divu", 39), ("divs", 39)): add("10-9", "10-16", c, f"{op}.l #100,d0")    # note 3 does not except #<data>
 # 10-10 immediate
 IMM = {"d16": 1, "idx": 1, "full": 2, "ind": 4, "abs.w": 1, "abs.l": 1}
 for s in SZ:

@@ -114,6 +114,17 @@ pub struct TrackedMem {
     pub len: u32,
 }
 
+/// See [`AddressBus::take_data_stall`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DataStall {
+    /// Clocks until the operand is there.
+    pub wait: u32,
+    /// Clocks until the cache takes the next access, from the same start.
+    pub busy: u32,
+    /// Clocks until the bus is free for another line.
+    pub bus: u32,
+}
+
 /// Host-provided memory and device bus used by [`CpuCore`](crate::CpuCore).
 ///
 /// Multi-byte values use the 68k's big-endian byte order. The six basic
@@ -361,6 +372,19 @@ pub trait AddressBus {
     /// The default of zero keeps the cache-hit costs.
     fn instruction_fetch_stall_cycles(&self) -> u32 {
         0
+    }
+
+    /// Take the stall that the data accesses since the last call cause on a
+    /// CPU with a data cache: a line fill delivers the operand first and
+    /// keeps the cache busy until the whole line is there.
+    ///
+    /// Read once per instruction, where
+    /// [`instruction_fetch_stall_cycles`](Self::instruction_fetch_stall_cycles)
+    /// is. The 68060 model adds `wait` to the instruction and holds the next
+    /// data access until the line is complete (MC68060UM 10.3.4). The other
+    /// models ignore it.
+    fn take_data_stall(&mut self) -> DataStall {
+        DataStall::default()
     }
 
     /// Synchronize the embedder during [`CpuCore::run_batch`](super::cpu::CpuCore::run_batch).

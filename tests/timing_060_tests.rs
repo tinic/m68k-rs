@@ -476,9 +476,9 @@ fn sequence(code: &[u16]) -> Vec<i32> {
 #[test]
 fn the_examples_of_the_dispatch_tests() {
     // 10.1.5: add.l #imm,a0 / move.l (a0),d0 and add.l d1,d0 / lea
-    // (a1,d0.l),a0 do not pair, and the address waits for its register.
+    // (a1,d0.l),a0 do not pair, and the base waits for its register.
     assert_eq!(sequence(&[0xD1FC, 0, 4, 0x2010]), [1, 3]);
-    assert_eq!(sequence(&[0xD081, 0x41F1, 0x0800]), [1, 3]);
+    assert_eq!(sequence(&[0xD081, 0x41F1, 0x0800]), [1, 1]);
     // 10.1.6: asl.l #1,d0 / add.l d0,d1 and add.l (a0),d1 / sub.l d0,d1 do
     // not; move.l (a0),d0 / add.l d0,d1 does, and so does a result that the
     // next instruction stores.
@@ -493,8 +493,11 @@ fn the_examples_of_the_dispatch_tests() {
 #[test]
 fn a_changed_register_stalls_an_address() {
     // 10.2, assumption 3: two clocks for a base, one behind a load of the
-    // address register, none behind LEA, MOVE.L #imm and (An)+.
-    assert_eq!(sequence(&[0x2040, 0x2010]), [1, 3]); // movea.l d0,a0
+    // address register, none behind LEA, MOVE.L #imm and (An)+. Measured:
+    // none behind MOVE.L between registers and ADDQ either.
+    assert_eq!(sequence(&[0xD1C0, 0x2010]), [1, 3]); // adda.l d0,a0
+    assert_eq!(sequence(&[0x2040, 0x2010]), [1, 1]); // movea.l d0,a0
+    assert_eq!(sequence(&[0x5888, 0x2010]), [1, 1]); // addq.l #4,a0
     assert_eq!(sequence(&[0x2050, 0x2010]), [1, 2]); // movea.l (a0),a0
     assert_eq!(sequence(&[0x41E8, 4, 0x2010]), [1, 1]); // lea 4(a0),a0
     assert_eq!(sequence(&[0x2018, 0x2210]), [1, 1]); // move.l (a0)+,d0
@@ -502,18 +505,43 @@ fn a_changed_register_stalls_an_address() {
     assert_eq!(sequence(&[0x7000, 0x2230, 0x0000]), [1, 4]);
     assert_eq!(sequence(&[0x7000, 0x2230, 0x0800]), [1, 1]);
     // Instructions between the two count against the stall.
-    assert_eq!(sequence(&[0x2040, 0xC6C4, 0x2010]), [1, 2, 1]);
+    assert_eq!(sequence(&[0xD1C0, 0xC6C4, 0x2010]), [1, 2, 1]);
+    // A long index behind AND.L and behind ADD.L (measured).
+    assert_eq!(sequence(&[0xC083, 0x2230, 0x0800]), [1, 3]);
+    assert_eq!(sequence(&[0xD083, 0x2230, 0x0800]), [1, 1]);
 }
 
 #[test]
-fn an_instruction_for_the_software_package_costs_the_exception_and_return() {
-    // mulu.l d1,d2:d0 on a host that has the core execute it: 19 + 17.
+fn a_load_waits_for_a_store_of_the_same_bytes() {
+    // Measured on a 68060, clocks for the pair: 5 when the sizes differ,
+    // 2 for other bytes, 3 or 4 for the same longword.
+    let pair = |code: &[u16]| sequence(code).iter().sum::<i32>();
+    assert_eq!(pair(&[0x2143, 8, 0x3428, 8]), 5); // move.l d3,8(a0) / move.w 8(a0),d2
+    assert_eq!(pair(&[0x2143, 8, 0x2428, 12]), 2); // move.l 12(a0),d2
+    assert!((3..=4).contains(&pair(&[0x2143, 8, 0x2428, 8]))); // move.l 8(a0),d2
+    // addq.l #1,8(a0) twice: the second starts four clocks behind the first.
+    assert_eq!(sequence(&[0x52A8, 8, 0x52A8, 8]), [1, 4]);
+}
+
+#[test]
+fn the_fetch_delivers_four_bytes_a_clock() {
+    // Forty pairs of and.l #imm,d2 / and.l #imm,d4: 12 bytes and one clock
+    // of execution. When the buffer is empty, the pair takes three.
+    let code = [0x0282, 0, 0xFFFF, 0x0284, 0, 0xFFFF].repeat(40);
+    let clocks = sequence(&code);
+    assert_eq!(clocks[..4], [1, 0, 1, 0]);
+    assert_eq!(clocks[60..].iter().sum::<i32>(), 30);
+}
+
+#[test]
+fn an_instruction_for_the_software_package_costs_its_time() {
+    // mulu.l d1,d2:d0 on a host that has the core execute it (measured).
     let (mut cpu, mut bus) = setup(CpuType::M68060);
     cpu.emulate_unimplemented_060 = true;
     for (i, w) in [0x4C01, 0x0402, 0x4C01, 0x0000].into_iter().enumerate() {
         bus.write_word_at(0x0200 + 2 * i as u32, w);
     }
-    assert_eq!(step_cycles(&mut cpu, &mut bus), 36);
+    assert_eq!(step_cycles(&mut cpu, &mut bus), 239);
     // mulu.l d1,d0 is in the hardware.
     assert_eq!(step_cycles(&mut cpu, &mut bus), 2);
 }

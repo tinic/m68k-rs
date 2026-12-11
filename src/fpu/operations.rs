@@ -337,6 +337,8 @@ impl CpuCore {
         // - We must NOT consume w2 (or any EA extension) unless we handle the instruction.
 
         let w2 = self.read_16(bus, self.pc);
+        // An instruction word, not the operand that the 68060 model looks for.
+        self.oep060.load = Default::default();
         let subop = (w2 >> 13) & 0x7;
         // The timing tables need the extension word.
         self.oep060.words.operand = w2;
